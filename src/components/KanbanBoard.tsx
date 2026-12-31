@@ -510,7 +510,7 @@ export default function KanbanBoard({
           >
             {isSearchOpen ? "End search" : "Search"}
           </button>
-          {lists.length > 0 ? <CreateIssueModal listId={lists[0].id} buttonText="Add card" /> : <span />}
+          {lists.length > 0 ? <CreateIssueModal lists={lists} buttonText="Add card" /> : <span />}
           <AskAiButton className="hover:bg-white/15" />
         </nav>
       </div>

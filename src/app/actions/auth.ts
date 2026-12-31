@@ -1,6 +1,7 @@
 "use server"
 
 import { createClient } from "../../utils/supabase/server"
+import { headers } from "next/headers"
 import { redirect } from "next/navigation"
 
 type AuthResult = { error?: string }
@@ -23,6 +24,10 @@ function describeAuthError({ code, message }: { code?: string; message: string }
         case "over_request_rate_limit":
         case "over_email_send_rate_limit":
             return "Too many tries. Wait a few minutes, then try again."
+        case "same_password":
+            return "That's already your password. Choose a different one."
+        case "email_address_not_authorized":
+            return "This app can't send email to that address yet. Ask whoever runs it to set up email sending."
         default:
             return message
     }
@@ -46,6 +51,30 @@ export async function signUpUser(formData: FormData): Promise<AuthResult> {
     if (!data.session) return {}
 
     redirect("/dashboard")
+}
+
+/** Succeeds even when no account has this email, so it can't be used to look people up. */
+export async function sendResetLink(formData: FormData): Promise<AuthResult> {
+    const supabase = await createClient()
+    // Supabase only follows this address if it's on the project's list of redirect URLs.
+    const origin = (await headers()).get("origin")
+
+    const { error } = await supabase.auth.resetPasswordForEmail(readForm(formData).email, {
+        redirectTo: `${origin}/auth/confirm`,
+    })
+    if (error) return { error: describeAuthError(error) }
+    return {}
+}
+
+export async function changePassword(formData: FormData): Promise<AuthResult> {
+    const supabase = await createClient()
+
+    const { data } = await supabase.auth.getUser()
+    if (!data.user) return { error: "Your reset link has run out. Ask for a new one below." }
+
+    const { error } = await supabase.auth.updateUser({ password: readForm(formData).password })
+    if (error) return { error: describeAuthError(error) }
+    return {}
 }
 
 export async function logoutUser() {

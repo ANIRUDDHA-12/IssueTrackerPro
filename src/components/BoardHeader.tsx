@@ -64,7 +64,7 @@ export default function BoardHeader({
         <SearchBox query={search} onQueryChange={onSearchChange} onOpenCard={onOpenCard} />
         <div className="ml-auto flex items-center gap-2 max-md:hidden">
           <AskAiButton className="border border-white/50 px-3.5 hover:bg-white/15" />
-          {board.lists.length > 0 && <CreateIssueModal listId={board.lists[0].id} buttonText="New card" />}
+          {board.lists.length > 0 && <CreateIssueModal lists={board.lists} buttonText="New card" />}
           <form
             action={async () => {
               await logoutUser();
