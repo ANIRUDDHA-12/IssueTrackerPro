@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache"
 import { after } from "next/server"
 import { resend } from "@/utils/resend"
 import { autoTagIssue, generateCordinates } from "@/lib/ai"
-import { LABEL_COLORS, isDueDate, isListId } from "@/lib/board"
+import { LABEL_COLORS, isDueDate } from "@/lib/board"
+
+const LIST_GONE = {success:false,error:"That list doesn't exist any more. Reload the page."}
 
 export type CreateIssueResult = {success:boolean,error?:string}
 
@@ -18,13 +20,13 @@ export async function createIssue(formData:FormData):Promise<CreateIssueResult>{
 
     const title = String(formData.get('title') ?? "").trim()
     const description = String(formData.get('description') ?? "").trim()
-    const status = String(formData.get('status') ?? "OPEN")
+    const listId = String(formData.get('list_id') ?? "")
 
     if(!title){
         return({success:false,error:"Give the card a title."})
     }
-    if(!isListId(status)){
-        return({success:false,error:"That list doesn't exist."})
+    if(!listId){
+        return({success:false,error:"Choose a list for the card."})
     }
 
     const [aiResponse,embeddingCoordinates] = await Promise.all([
@@ -35,22 +37,24 @@ export async function createIssue(formData:FormData):Promise<CreateIssueResult>{
     const { error}= await supabase.from('issues').insert({
         title,
         description,
-        status,
+        // The database fills in the status that belongs to the list.
+        list_id: listId,
         priority: aiResponse?.priority || "LOW",
         type: aiResponse?.type || "TASK",
         created_by: data.user.id,
         embedding:embeddingCoordinates
     })
+    if(error?.code === "23503") return LIST_GONE
     if(error){
     return({success:false,error:error.message})
 
     }
-    revalidatePath("/dashboard")
+    revalidatePath("/dashboard","layout")
 
     return{success:true}
 }
 
-type IssueChange = {status?:string,position?:number,due_date?:string|null,label_colors?:string[]}
+type IssueChange = {list_id?:string,position?:number,due_date?:string|null,label_colors?:string[]}
 
 export async function updateIssue(issueId:string,change:IssueChange){
     const supabase = await createClient()
@@ -61,9 +65,8 @@ export async function updateIssue(issueId:string,change:IssueChange){
     }
 
     const fields:IssueChange = {}
-    if(change.status !== undefined){
-        if(!isListId(change.status)) return({success:false,error:"That list doesn't exist."})
-        fields.status = change.status
+    if(change.list_id !== undefined){
+        fields.list_id = String(change.list_id)
     }
     if(change.position !== undefined){
         if(!Number.isFinite(change.position)) return({success:false,error:"That position isn't valid."})
@@ -83,8 +86,9 @@ export async function updateIssue(issueId:string,change:IssueChange){
     .from("issues")
     .update(fields)
     .eq("id",issueId)
-    .select("id")
+    .select("status")
 
+    if(error?.code === "23503") return LIST_GONE
     if(error){
         return({success:false,error:error.message})
     }
@@ -93,7 +97,7 @@ export async function updateIssue(issueId:string,change:IssueChange){
         return({success:false,error:"You don't have permission to change this card."})
     }
 
-    if(fields.status === "DONE"){
+    if(fields.list_id && updated[0].status === "DONE"){
         const message = {
             content: `TASK COMPLETED TICKET ${issueId} WAS JUST MOVED TO DONE`
         }
@@ -107,7 +111,7 @@ export async function updateIssue(issueId:string,change:IssueChange){
             console.log("Failed to ping discord",error)
         }
     }
-        revalidatePath("/dashboard")
+        revalidatePath("/dashboard","layout")
     return {success:true}
 }
 
@@ -150,7 +154,7 @@ export async function updateIssueText(issueId:string,change:{title?:string,descr
         if(embeddingError) console.error("Could not refresh AI search data:",embeddingError.message)
     })
 
-    revalidatePath("/dashboard")
+    revalidatePath("/dashboard","layout")
     return({success:true})
 }
 
@@ -186,7 +190,7 @@ export async function deleteIssue(issueId:string){
         return({success:false,error:"You don't have permission to delete this card."})
     }
     
-    revalidatePath("/dashboard")
+    revalidatePath("/dashboard","layout")
     return{success:true}
 }
 
@@ -235,7 +239,7 @@ export async function updateIssueAssignee(issueId: string, assigneeId: string | 
     //     console.error("Resend error:", emailError)
     // }
     // 3. The Refresh
-    revalidatePath("/dashboard");
+    revalidatePath("/dashboard","layout");
     return { success: true };
 }
 

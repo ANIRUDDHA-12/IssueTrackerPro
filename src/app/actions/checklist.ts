@@ -29,7 +29,7 @@ export async function addChecklistItem(
 
     if (error) return { success: false, error: error.message }
 
-    revalidatePath("/dashboard")
+    revalidatePath("/dashboard", "layout")
     return { success: true, item: data }
 }
 
@@ -47,7 +47,7 @@ export async function setChecklistItemDone(itemId: string, isDone: boolean) {
     // No error and no row: someone removed it, or access rules blocked the change.
     if (data.length === 0) return { success: false, error: "That item is gone or you can't change it." }
 
-    revalidatePath("/dashboard")
+    revalidatePath("/dashboard", "layout")
     return { success: true }
 }
 
@@ -64,6 +64,6 @@ export async function deleteChecklistItem(itemId: string) {
     if (error) return { success: false, error: error.message }
     if (data.length === 0) return { success: false, error: "That item is gone or you can't change it." }
 
-    revalidatePath("/dashboard")
+    revalidatePath("/dashboard", "layout")
     return { success: true }
 }

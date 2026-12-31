@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { startTransition, useEffect, useEffectEvent, useOptimistic, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   DndContext,
   DragOverlay,
@@ -14,7 +14,9 @@ import {
   type DragEndEvent,
   type DragMoveEvent,
 } from "@dnd-kit/core";
+import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import toast from "react-hot-toast";
+import { addList, deleteBoard, deleteList, updateBoard, updateList } from "@/app/actions/boards";
 import {
   createIssue,
   deleteIssue,
@@ -23,23 +25,28 @@ import {
   updateIssueText,
 } from "@/app/actions/issues";
 import {
-  LISTS,
+  NAME_MAX_LENGTH,
   byPosition,
+  callServer,
   getBoardColor,
   getDueState,
   getPositionsForMove,
-  saveBoardColor,
+  getTopPosition,
+  type Board,
+  type BoardList,
   type Issue,
   type Profile,
 } from "@/lib/board";
 import { createClient } from "@/utils/supabase/client";
+import AddForm from "./AddForm";
 import BoardHeader, { type QuickFilter } from "./BoardHeader";
 import CardDialog from "./CardDialog";
 import { CardFace, useToday } from "./IssueCard";
 import KanbanColumn, { getDropIndex } from "./KanbanColumn";
+import ListMenu from "./ListMenu";
 
 type Change = Partial<
-  Pick<Issue, "status" | "assigned_to" | "position" | "due_date" | "label_colors">
+  Pick<Issue, "list_id" | "status" | "assigned_to" | "position" | "due_date" | "label_colors">
 >;
 type PendingChange = { token: number; change: Change };
 type DropTarget = { listId: string; index: number };
@@ -62,18 +69,27 @@ function matchesSearch(issue: Issue, search: string) {
 }
 
 export default function KanbanBoard({
+  savedBoard,
+  otherBoards,
   initialIssues,
   profiles,
   userId,
-  initialColorId,
   loadError,
 }: {
+  savedBoard: Board;
+  otherBoards: Board[];
   initialIssues: Issue[];
   profiles: Profile[];
   userId: string;
-  initialColorId: string;
   loadError: string | null;
 }) {
+  const router = useRouter();
+  // Shows a change at once. When saving ends, the board goes back to what the server sent.
+  const [board, changeBoard] = useOptimistic(
+    savedBoard,
+    (current, update: (board: Board) => Board) => update(current)
+  );
+  const { lists } = board;
   const [issues, setIssues] = useState(initialIssues);
   const [lastInitial, setLastInitial] = useState(initialIssues);
   // Unsaved changes sit on top of the saved cards, so a failed save undoes itself.
@@ -82,7 +98,6 @@ export default function KanbanBoard({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   // Where the dragged card would land. Null means it goes back to its old place.
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
-  const [colorId, setColorId] = useState(initialColorId);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<QuickFilter>("all");
   const today = useToday();
@@ -94,40 +109,57 @@ export default function KanbanBoard({
     setIssues(initialIssues);
   }
 
+  const handleCardEvent = useEffectEvent((payload: RealtimePostgresChangesPayload<Issue>) => {
+    if (payload.eventType === "DELETE") {
+      setIssues((all) => all.filter((issue) => issue.id !== payload.old.id));
+      return;
+    }
+    const row = payload.new;
+    const isKnown = issues.some((issue) => issue.id === row.id);
+    if (!isKnown && !lists.some((list) => list.id === row.list_id)) return;
+    if (!isKnown && payload.eventType === "UPDATE") {
+      // It came from another board, so its comments and checklist have to be loaded too.
+      router.refresh();
+      return;
+    }
+    const fields: Omit<Issue, "comments" | "checklist_items"> = {
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      list_id: row.list_id,
+      status: row.status,
+      priority: row.priority,
+      type: row.type,
+      assigned_to: row.assigned_to,
+      position: row.position,
+      due_date: row.due_date,
+      label_colors: row.label_colors,
+    };
+    // Long text that didn't change is left out of the message, so keep what we have.
+    const changed = Object.fromEntries(
+      Object.entries(fields).filter(([, value]) => value !== undefined)
+    );
+    setIssues((all) =>
+      all.some((issue) => issue.id === row.id)
+        ? all.map((issue) => (issue.id === row.id ? { ...issue, ...changed } : issue))
+        : [{ ...fields, comments: [], checklist_items: [] }, ...all]
+    );
+  });
+
+  // Boards and lists change rarely, so the page simply loads again.
+  const handleBoardEvent = useEffectEvent(() => router.refresh());
+
   useEffect(() => {
     const supabase = createClient();
     let cancelled = false;
 
     const channel = supabase
       .channel("issues-sync")
-      .on("postgres_changes", { event: "*", schema: "public", table: "issues" }, (payload) => {
-        if (payload.eventType === "DELETE") {
-          setIssues((all) => all.filter((issue) => issue.id !== payload.old.id));
-          return;
-        }
-        const row = payload.new;
-        const fields: Omit<Issue, "comments" | "checklist_items"> = {
-          id: row.id,
-          title: row.title,
-          description: row.description,
-          status: row.status,
-          priority: row.priority,
-          type: row.type,
-          assigned_to: row.assigned_to,
-          position: row.position,
-          due_date: row.due_date,
-          label_colors: row.label_colors,
-        };
-        // Long text that didn't change is left out of the message, so keep what we have.
-        const changed = Object.fromEntries(
-          Object.entries(fields).filter(([, value]) => value !== undefined)
-        );
-        setIssues((all) =>
-          all.some((issue) => issue.id === row.id)
-            ? all.map((issue) => (issue.id === row.id ? { ...issue, ...changed } : issue))
-            : [{ ...fields, comments: [], checklist_items: [] }, ...all]
-        );
-      });
+      .on<Issue>("postgres_changes", { event: "*", schema: "public", table: "issues" }, (payload) =>
+        handleCardEvent(payload)
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "lists" }, () => handleBoardEvent())
+      .on("postgres_changes", { event: "*", schema: "public", table: "boards" }, () => handleBoardEvent());
 
     // Load the login session first, otherwise the channel joins as a guest.
     supabase.realtime.setAuth().then(() => {
@@ -148,6 +180,8 @@ export default function KanbanBoard({
 
   const currentIssues = issues
     .map((issue) => ({ ...issue, ...pending[issue.id]?.change }))
+    // A card that moved to another board leaves this one.
+    .filter((issue) => lists.some((list) => list.id === issue.list_id))
     .sort(byPosition);
   const visibleIssues = currentIssues.filter(
     (issue) =>
@@ -159,16 +193,12 @@ export default function KanbanBoard({
   );
   const openIssue = currentIssues.find((issue) => issue.id === openId);
   const draggingIssue = currentIssues.find((issue) => issue.id === draggingId);
-  const color = getBoardColor(colorId);
 
   async function saveChange(id: string, change: Change, save: () => Promise<ActionResult>) {
     const token = ++nextToken.current;
     setPending((all) => ({ ...all, [id]: { token, change: { ...all[id]?.change, ...change } } }));
 
-    const result = await save().catch(() => ({
-      success: false,
-      error: "Couldn't reach the server. Check your connection and try again.",
-    }));
+    const result = await callServer(save);
 
     if (result.success) {
       setIssues((all) => all.map((issue) => (issue.id === id ? { ...issue, ...change } : issue)));
@@ -183,24 +213,91 @@ export default function KanbanBoard({
     });
   }
 
+  function saveBoard(update: (board: Board) => Board, save: () => Promise<ActionResult>) {
+    startTransition(async () => {
+      changeBoard(update);
+      const result = await callServer(save);
+      if (!result.success) toast.error(`Change not saved. ${result.error}`);
+    });
+  }
+
+  function changeList(id: string, change: Partial<Omit<BoardList, "id">>) {
+    saveBoard(
+      (current) => ({
+        ...current,
+        lists: current.lists
+          .map((list) => (list.id === id ? { ...list, ...change } : list))
+          .sort(byPosition),
+      }),
+      () => updateList(id, change)
+    );
+  }
+
+  function moveList(id: string, index: number) {
+    const others = lists.filter((list) => list.id !== id);
+    for (const move of getPositionsForMove(id, others, index)) {
+      changeList(move.id, { position: move.position });
+    }
+  }
+
+  function removeList(list: BoardList) {
+    if (!window.confirm(`Delete the list "${list.name}"?`)) return;
+    saveBoard(
+      (current) => ({ ...current, lists: current.lists.filter((item) => item.id !== list.id) }),
+      () => deleteList(list.id)
+    );
+  }
+
+  async function createList(name: string) {
+    const position = (lists.at(-1)?.position ?? 0) + 1;
+    const result = await callServer(() => addList(board.id, name, position));
+    if (!result.success) toast.error(`List not added. ${result.error}`);
+    return result.success;
+  }
+
+  async function removeBoard() {
+    if (!window.confirm(`Delete the board "${board.name}" for everyone? This can't be undone.`)) return;
+    const result = await callServer(() => deleteBoard(board.id));
+    if (result.success) router.push("/dashboard");
+    else toast.error(`Board not deleted. ${result.error}`);
+  }
+
   /** Puts a card at `index` among the cards shown in a list. */
-  function moveIssue(id: string, status: string, index: number) {
+  function moveIssue(id: string, listId: string, index: number) {
     const issue = currentIssues.find((item) => item.id === id);
-    if (!issue) return;
-    const isSameList = issue.status === status;
-    const shown = visibleIssues.filter((item) => item.status === status);
+    const list = lists.find((item) => item.id === listId);
+    if (!issue || !list) return;
+    const isSameList = issue.list_id === listId;
+    const shown = visibleIssues.filter((item) => item.list_id === listId);
     if (isSameList && shown.findIndex((item) => item.id === id) === index) return;
 
     // A filter can hide cards, so find the place in the full list.
-    const cards = currentIssues.filter((item) => item.status === status && item.id !== id);
+    const cards = currentIssues.filter((item) => item.list_id === listId && item.id !== id);
     const cardAbove = shown.filter((item) => item.id !== id)[index - 1];
     const fullIndex = cardAbove ? cards.findIndex((item) => item.id === cardAbove.id) + 1 : 0;
 
     for (const move of getPositionsForMove(id, cards, fullIndex)) {
       const change: Change = { position: move.position };
-      if (move.id === id && !isSameList) change.status = status;
-      saveChange(move.id, change, () => updateIssue(move.id, change));
+      if (move.id === id && !isSameList) change.list_id = listId;
+      // The database sets the status by itself. Here it keeps the due date label right.
+      const shownChange = change.list_id ? { ...change, status: list.status } : change;
+      saveChange(move.id, shownChange, () => updateIssue(move.id, change));
     }
+  }
+
+  function changeCardList(id: string, listId: string) {
+    const target = otherBoards.find((item) => item.lists.some((list) => list.id === listId));
+    if (!target) {
+      moveIssue(id, listId, 0);
+      return;
+    }
+    const change = { list_id: listId, position: getTopPosition() };
+    setOpenCard(null);
+    saveChange(id, change, async () => {
+      const result = await updateIssue(id, change);
+      if (result.success) toast.success(`Card moved to ${target.name}`);
+      return result;
+    });
   }
 
   function getDropTarget({ active, over, collisions }: DragMoveEvent | DragEndEvent) {
@@ -230,7 +327,7 @@ export default function KanbanBoard({
   }
 
   function getListCards(listId: string) {
-    const cards = visibleIssues.filter((issue) => issue.status === listId);
+    const cards = visibleIssues.filter((issue) => issue.list_id === listId);
     if (!draggingIssue || !dropTarget) return cards;
     // While dragging, show the card where it would land.
     const others = cards.filter((issue) => issue.id !== draggingId);
@@ -247,23 +344,23 @@ export default function KanbanBoard({
     window.history.pushState(null, "", query ? `?${query}` : window.location.pathname);
   }
 
-  async function addCard(title: string, status: string) {
+  /** Search results can be on any board. */
+  function openSearchResult(id: string) {
+    if (currentIssues.some((issue) => issue.id === id)) setOpenCard(id);
+    else router.push(`/dashboard?selectedIssue=${id}`);
+  }
+
+  async function addCard(title: string, listId: string) {
     const formData = new FormData();
     formData.set("title", title);
-    formData.set("status", status);
-    const result = await createIssue(formData).catch(() => ({
-      success: false,
-      error: "Couldn't reach the server. Check your connection and try again.",
-    }));
+    formData.set("list_id", listId);
+    const result = await callServer(() => createIssue(formData));
     if (!result.success) toast.error(`Card not added. ${result.error}`);
     return result.success;
   }
 
   async function saveText(id: string, change: { title?: string; description?: string }) {
-    const result = await updateIssueText(id, change).catch(() => ({
-      success: false,
-      error: "Couldn't reach the server. Check your connection and try again.",
-    }));
+    const result = await callServer(() => updateIssueText(id, change));
     if (result.success) {
       setIssues((all) => all.map((issue) => (issue.id === id ? { ...issue, ...change } : issue)));
     } else {
@@ -288,20 +385,23 @@ export default function KanbanBoard({
       <div
         inert={Boolean(openIssue)}
         className="flex h-dvh flex-col text-[15px] text-[#12262B] transition-colors duration-300 motion-reduce:transition-none"
-        style={{ backgroundColor: color.board }}
+        style={{ backgroundColor: getBoardColor(board.color).board }}
       >
         <BoardHeader
-          color={color}
-          onColorChange={(id) => {
-            setColorId(id);
-            saveBoardColor(id);
-          }}
+          board={board}
+          onRename={(name) =>
+            saveBoard((current) => ({ ...current, name }), () => updateBoard(board.id, { name }))
+          }
+          onColorChange={(color) =>
+            saveBoard((current) => ({ ...current, color }), () => updateBoard(board.id, { color }))
+          }
+          onDelete={currentIssues.length === 0 && !loadError ? removeBoard : undefined}
           search={search}
           onSearchChange={setSearch}
           filter={filter}
           onFilterChange={setFilter}
           cardCount={visibleIssues.length}
-          onOpenCard={setOpenCard}
+          onOpenCard={openSearchResult}
         />
 
         {loadError && (
@@ -325,19 +425,43 @@ export default function KanbanBoard({
           onDragCancel={stopDragging}
         >
           <main className="flex min-h-0 flex-1 gap-3.5 overflow-x-auto px-5 pb-5">
-            {LISTS.map((list) => (
+            {lists.map((list, i) => (
               <KanbanColumn
                 key={list.id}
-                id={list.id}
-                name={list.name}
+                list={list}
+                menu={
+                  <ListMenu
+                    listName={list.name}
+                    isDoneList={list.status === "DONE"}
+                    isEmpty={!currentIssues.some((issue) => issue.list_id === list.id)}
+                    onMoveLeft={i > 0 ? () => moveList(list.id, i - 1) : undefined}
+                    onMoveRight={i < lists.length - 1 ? () => moveList(list.id, i + 1) : undefined}
+                    onToggleDone={() =>
+                      changeList(list.id, { status: list.status === "DONE" ? "OPEN" : "DONE" })
+                    }
+                    onDelete={() => removeList(list)}
+                  />
+                }
                 issues={getListCards(list.id)}
                 profiles={profiles}
                 draggingId={draggingId}
                 isFiltered={filter !== "all" || search.trim() !== ""}
                 onOpenCard={setOpenCard}
                 onAddCard={addCard}
+                onRename={(name) => changeList(list.id, { name })}
               />
             ))}
+            <div className="flex w-75 shrink-0 flex-col self-start rounded-xl has-[form]:bg-[#E6EDEF] has-[form]:p-2.5 has-[form]:pt-0.5">
+              <AddForm
+                openText={lists.length === 0 ? "+ Add a list" : "+ Add another list"}
+                openClassName="bg-white/15 px-4 text-white hover:bg-white/25"
+                inputLabel="List name"
+                placeholder="Name this list"
+                maxLength={NAME_MAX_LENGTH}
+                submitText="Add list"
+                onAdd={createList}
+              />
+            </div>
           </main>
           <DragOverlay dropAnimation={null}>
             {draggingIssue && (
@@ -353,10 +477,11 @@ export default function KanbanBoard({
         <CardDialog
           key={openIssue.id}
           issue={openIssue}
+          boards={[board, ...otherBoards]}
           profiles={profiles}
           onClose={() => setOpenCard(null)}
           onSaveText={(change) => saveText(openIssue.id, change)}
-          onStatusChange={(status) => moveIssue(openIssue.id, status, 0)}
+          onListChange={(listId) => changeCardList(openIssue.id, listId)}
           onAssigneeChange={(assigneeId) =>
             saveChange(openIssue.id, { assigned_to: assigneeId }, () =>
               updateIssueAssignee(openIssue.id, assigneeId)

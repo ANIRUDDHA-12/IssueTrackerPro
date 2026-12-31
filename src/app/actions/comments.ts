@@ -19,6 +19,6 @@ export async function addComment(issueId: string, content: string) {
         return { success: false, error: error.message }
     }
 
-    revalidatePath("/dashboard")
+    revalidatePath("/dashboard", "layout")
     return { success: true }
 }

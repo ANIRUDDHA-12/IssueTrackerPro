@@ -18,6 +18,8 @@ export type Issue = {
   id: string;
   title: string;
   description: string | null;
+  list_id: string;
+  // Follows from the list, see database/003-boards-and-lists.sql.
   status: string;
   priority: string;
   type: string;
@@ -31,29 +33,64 @@ export type Issue = {
   comments: IssueComment[];
 };
 
-export const LISTS = [
-  { id: "OPEN", name: "To do" },
-  { id: "IN_PROGRESS", name: "In progress" },
-  { id: "IN_REVIEW", name: "In review" },
-  { id: "DONE", name: "Done" },
-] as const;
+export type BoardList = {
+  id: string;
+  name: string;
+  position: number;
+  // Cards take over this status. DONE marks a list of finished cards.
+  status: string;
+};
 
-export function isListId(value: string) {
-  return LISTS.some((list) => list.id === value);
+export type Board = { id: string; name: string; color: string; lists: BoardList[] };
+
+type Placed = { id: string; position: number };
+
+export const NAME_MAX_LENGTH = 100;
+
+/** Trims the name of a board or list. Returns null when it can't be used. */
+export function cleanName(value: unknown) {
+  const name = String(value ?? "").trim();
+  return name && name.length <= NAME_MAX_LENGTH ? name : null;
 }
 
-export function byPosition(a: Issue, b: Issue) {
+export function countCards(count: number) {
+  return count === 1 ? "1 card" : `${count} cards`;
+}
+
+/** Runs a server action, and turns a lost connection into a normal failed result. */
+export async function callServer<T extends { success: boolean; error?: string }>(
+  action: () => Promise<T>
+): Promise<T | { success: false; error: string; id?: undefined }> {
+  return action().catch(() => ({
+    success: false,
+    error: "Couldn't reach the server. Check your connection and try again.",
+  }));
+}
+
+export function describeLoadError(error: { code: string; message: string }) {
+  // The database doesn't know a column, a link between tables, or a table.
+  return ["42703", "PGRST200", "PGRST205"].includes(error.code)
+    ? "The database needs an update first. In the Supabase SQL Editor, run the files from the database folder that you haven't run yet, in order. The newest is 003-boards-and-lists.sql. Then reload."
+    : error.message;
+}
+
+export function byPosition(a: Placed, b: Placed) {
   return a.position - b.position || a.id.localeCompare(b.id);
 }
 
+/** New cards get the time they were added as a negative number, so the newest is on top. */
+export function getTopPosition() {
+  return -Date.now() / 1000;
+}
+
 /**
- * Finds the positions to save so that a card lands at `index` in `cards`,
- * the sorted cards of the target list without the moved card itself.
- * Usually only the moved card changes. The result is in saving order.
+ * Finds the positions to save so that a card or list lands at `index` in `others`,
+ * the sorted cards or lists around it, without the moved one itself.
+ * Usually only the moved one changes. The result is in saving order.
  */
-export function getPositionsForMove(id: string, cards: Issue[], index: number) {
-  const above = cards[index - 1]?.position;
-  const below = cards[index]?.position;
+export function getPositionsForMove(id: string, others: Placed[], index: number) {
+  const above = others[index - 1]?.position;
+  const below = others[index]?.position;
 
   if (above === undefined && below === undefined) return [{ id, position: 0 }];
   if (above === undefined) return [{ id, position: below - 1 }];
@@ -62,12 +99,12 @@ export function getPositionsForMove(id: string, cards: Issue[], index: number) {
   const middle = (above + below) / 2;
   if (middle > above && middle < below) return [{ id, position: middle }];
 
-  // No number fits between the two, so push the cards above up to make room.
+  // No number fits between the two, so push the ones before it back to make room.
   let position = below - 1;
   const moves = [{ id, position }];
-  for (let i = index - 1; i >= 0 && cards[i].position >= position; i--) {
+  for (let i = index - 1; i >= 0 && others[i].position >= position; i--) {
     position -= 1;
-    moves.unshift({ id: cards[i].id, position });
+    moves.unshift({ id: others[i].id, position });
   }
   return moves;
 }
@@ -111,6 +148,7 @@ export function getDueState(issue: Issue, today: string | null) {
 }
 
 // Every pair keeps white text readable, so any choice is safe.
+// The database accepts the same ids, see database/003-boards-and-lists.sql.
 export const BOARD_COLORS = [
   { id: "petrol", name: "Petrol", board: "#17505C", bar: "#0D3A44" },
   { id: "blue", name: "Blue", board: "#1B4F8A", bar: "#123761" },
@@ -122,14 +160,12 @@ export const BOARD_COLORS = [
   { id: "black", name: "Near-black", board: "#23282B", bar: "#14181A" },
 ];
 
-export const BOARD_COLOR_COOKIE = "board-color";
-
-export function getBoardColor(id: string | undefined) {
-  return BOARD_COLORS.find((color) => color.id === id) ?? BOARD_COLORS[0];
+export function isBoardColor(id: string) {
+  return BOARD_COLORS.some((color) => color.id === id);
 }
 
-export function saveBoardColor(id: string) {
-  document.cookie = `${BOARD_COLOR_COOKIE}=${id}; path=/; max-age=31536000; samesite=lax`;
+export function getBoardColor(id: string) {
+  return BOARD_COLORS.find((color) => color.id === id) ?? BOARD_COLORS[0];
 }
 
 const AVATAR_COLORS = ["#8A4B12", "#5A3E8C", "#1F6B4C", "#7A2E55", "#1B4F8A"];

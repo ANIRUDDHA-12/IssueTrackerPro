@@ -5,7 +5,7 @@ import { createIssue, searchIssues, SearchResult } from "@/app/actions/issues";
 import toast from "react-hot-toast";
 
 
-export default function CreateIssueModal(){
+export default function CreateIssueModal({listId}:{listId:string}){
     // State to control if modal is visible
     const [ isOpen,setIsOpen]= useState(false)
     const [isLoading,setIsLoading]=useState(false)
@@ -104,6 +104,7 @@ export default function CreateIssueModal(){
 
             {/* 4. The Form */}
             <form onSubmit={handleSubmit} className="space-y-4">
+              <input type="hidden" name="list_id" value={listId} />
 
               <div>
                 <label className="block text-sm font-medium text-slate-900">

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getNearIssues, type SearchResult } from "@/app/actions/issues";
-import { LISTS, type ChecklistItem, type Issue, type Profile } from "@/lib/board";
+import { type Board, type ChecklistItem, type Issue, type Profile } from "@/lib/board";
 import AssigneeDropdown from "./AssigneeDropdown";
 import Checklist from "./Checklist";
 import Comments from "./Comments";
@@ -18,20 +18,23 @@ const quietButton = "h-11 shrink-0 cursor-pointer rounded-lg px-3.5 font-semibol
 
 export default function CardDialog({
   issue,
+  boards,
   profiles,
   onClose,
   onSaveText,
-  onStatusChange,
+  onListChange,
   onAssigneeChange,
   onDetailsChange,
   onChecklistChange,
   onDelete,
 }: {
   issue: Issue;
+  // The card's own board comes first.
+  boards: Board[];
   profiles: Profile[];
   onClose: () => void;
   onSaveText: (change: TextChange) => Promise<boolean>;
-  onStatusChange: (status: string) => void;
+  onListChange: (listId: string) => void;
   onAssigneeChange: (assigneeId: string | null) => void;
   onDetailsChange: (change: Partial<Pick<Issue, "due_date" | "label_colors">>) => void;
   onChecklistChange: (update: (items: ChecklistItem[]) => ChecklistItem[]) => void;
@@ -46,7 +49,7 @@ export default function CardDialog({
   const description = issue.description ?? "";
   const isTitleChanged = titleDraft !== null && titleDraft.trim() !== issue.title;
   const isDescriptionChanged = descriptionDraft !== null && descriptionDraft.trim() !== description;
-  const listName = LISTS.find((list) => list.id === issue.status)?.name;
+  const listName = boards[0].lists.find((list) => list.id === issue.list_id)?.name;
 
   useEffect(() => {
     panelRef.current?.focus({ preventScroll: true });
@@ -199,7 +202,7 @@ export default function CardDialog({
           </div>
 
           <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-4">
-            <StatusDropdown value={issue.status} onChange={onStatusChange} />
+            <StatusDropdown value={issue.list_id} boards={boards} onChange={onListChange} />
             <AssigneeDropdown value={issue.assigned_to} profiles={profiles} onChange={onAssigneeChange} />
             <DueDateField value={issue.due_date} onChange={(due_date) => onDetailsChange({ due_date })} />
             <LabelPicker value={issue.label_colors} onChange={(label_colors) => onDetailsChange({ label_colors })} />
