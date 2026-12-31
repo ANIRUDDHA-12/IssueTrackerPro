@@ -1,50 +1,31 @@
-"use client"
+"use client";
 
-import { useTransition } from "react"
-import { updateIssueAssignee } from "@/app/actions/issues"
+import type { Profile } from "@/lib/board";
 
-type Profile = {
-    id:string,
-    email:string
-}
-
-export default function AssigneeDropdown({ 
-  issueId, 
-  currentAssigneeId,
-  profiles 
-}: { 
-  issueId: string; 
-  currentAssigneeId: string | null;
+export default function AssigneeDropdown({
+  value,
+  profiles,
+  onChange,
+}: {
+  value: string | null;
   profiles: Profile[];
+  onChange: (assigneeId: string | null) => void;
 }) {
-  const [isPending, startTransition] = useTransition();
-
-  const handleChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    // If  "UNASSIGNED" is selected,send null to the database
-    const newAssignee = e.target.value === "UNASSIGNED" ? null : e.target.value;
-    
-    startTransition(async () => {
-      const result = await updateIssueAssignee(issueId, newAssignee);
-      if (result && !result.success) {
-        alert(`Failed to assign: ${result.error}`);
-      }
-    });
-  };
-
   return (
-    <select
-      value={currentAssigneeId || "UNASSIGNED"}
-      onChange={handleChange}
-      disabled={isPending}
-      className="max-w-30 truncate border border-gray-200 bg-gray-50 hover:bg-gray-100 rounded-md px-2 py-1 text-xs text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-    >
-      <option value="UNASSIGNED" className="bg-white text-slate-700 hover:bg-indigo-50 hover:text-indigo-700">Unassigned</option>
-      {/* We loop through the profiles from the database to create the options */}
-      {profiles.map((profile) => (
-        <option key={profile.id} value={profile.id} className="bg-white text-slate-700 hover:bg-indigo-50 hover:text-indigo-700">
-          {profile.email}
-        </option>
-      ))}
-    </select>
+    <label className="flex min-w-0 flex-col gap-1.5 font-semibold">
+      Assigned to
+      <select
+        value={value ?? ""}
+        onChange={(e) => onChange(e.target.value || null)}
+        className="h-11 cursor-pointer rounded-lg border border-[#6B858C] bg-white px-2.5 font-normal"
+      >
+        <option value="">No one</option>
+        {profiles.map((profile) => (
+          <option key={profile.id} value={profile.id}>
+            {profile.email}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

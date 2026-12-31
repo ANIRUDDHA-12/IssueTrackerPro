@@ -1,83 +1,90 @@
-"use client"
+"use client";
 
-import {useState,useTransition} from "react"
-import { SearchResult } from "@/app/actions/issues";
-import { searchIssues } from "@/app/actions/issues";
+import { useState, useTransition } from "react";
+import { searchIssues, type SearchResult } from "@/app/actions/issues";
 
+// Typing filters the board by text. "AI search" finds cards by meaning.
+export default function SearchBox({
+  query,
+  onQueryChange,
+  onOpenCard,
+}: {
+  query: string;
+  onQueryChange: (value: string) => void;
+  onOpenCard: (id: string) => void;
+}) {
+  const [results, setResults] = useState<SearchResult[] | null>(null);
+  const [hasFailed, setHasFailed] = useState(false);
+  const [isSearching, startTransition] = useTransition();
 
-export default function SearchBox(){
-    const[query,setQuery]= useState("")
-    const [results, setResults] = useState<SearchResult[] | null>(null);
+  function closeResults() {
+    setResults(null);
+    setHasFailed(false);
+  }
 
-    const[isSearching,startTransition]=useTransition()
+  function handleSearch(e: React.SubmitEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!query.trim()) return;
+    startTransition(async () => {
+      const matches = await searchIssues(query).catch(() => null);
+      setResults(matches);
+      setHasFailed(matches === null);
+    });
+  }
 
-    const handleSearch =(e:React.SubmitEvent)=>{
-        e.preventDefault()
-        if(!query.trim()) return
+  return (
+    <div className="relative max-w-xl flex-[1_1_260px]" onKeyDown={(e) => e.key === "Escape" && closeResults()}>
+      <form onSubmit={handleSearch} className="flex gap-2">
+        <input
+          type="search"
+          aria-label="Search cards"
+          value={query}
+          onChange={(e) => {
+            onQueryChange(e.target.value);
+            closeResults();
+          }}
+          placeholder="Search cards"
+          className="h-11 min-w-0 flex-1 rounded-lg border border-white/50 bg-white/10 px-3.5 placeholder:text-white/85"
+        />
+        <button
+          type="submit"
+          disabled={isSearching}
+          className="h-11 cursor-pointer rounded-lg border border-white/50 px-3.5 font-semibold hover:bg-white/15 disabled:opacity-60"
+        >
+          {isSearching ? "Searching…" : "AI search"}
+        </button>
+      </form>
 
-        startTransition(async ()=>{
-            const aiMatches = await searchIssues(query)
-            setResults(aiMatches)
-        })
-    }
-    return (
-        <div className="mb-8 w-full max-w-2xl">
-            {/* The Search Form */}
-            <form onSubmit={handleSearch} className="relative flex items-center">
-                <input
-                    type="text"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Ask the AI to find a ticket (e.g. 'auth is broken')..."
-                    className="w-full p-3 pr-36 rounded-lg border border-gray-300 shadow-sm text-sm text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none transition-all duration-200"
-                />
-                <button 
-                    type="submit" 
-                    disabled={isSearching}
-                    className="absolute right-1.5 top-1.5 bottom-1.5 px-4 flex items-center justify-center bg-indigo-600 text-white text-sm font-medium rounded-md hover:bg-indigo-700 disabled:bg-indigo-400 transition-all duration-200"
-                >
-                    {isSearching ? "Thinking..." : "AI Search"}
-                </button>
-            </form>
-
-            {/* The Results Overlay */}
-            {results && results.length > 0 && (
-                <div className="mt-4 p-4 bg-white border border-gray-200 rounded-lg shadow-xl">
-                    <h3 className="text-sm font-bold text-gray-500 mb-3 uppercase tracking-wider">
-                        AI Semantic Matches
-                    </h3>
-                    <ul className="flex flex-col gap-3">
-                        {results.map((ticket) => (
-                            <li key={ticket.id} className="p-3 bg-gray-50 rounded-md border border-gray-100 flex justify-between items-center">
-                                <div>
-                                    <p className="font-semibold text-gray-900">{ticket.title}</p>
-                                    <p className="text-sm text-gray-600">{ticket.description}</p>
-                                </div>
-                                <div className="flex flex-col items-end gap-1">
-                                    <span className="text-xs px-2 py-1 bg-blue-100 text-blue-800 rounded-full font-bold">
-                                        {/* Convert 0.85 to "85%" */}
-                                        {Math.round(ticket.similarity * 100)}% Match
-                                    </span>
-                                    <span className="text-xs font-bold text-gray-500">{ticket.status}</span>
-                                </div>
-                            </li>
-                        ))}
-                    </ul>
-                    <button 
-                        onClick={() => setResults(null)} 
-                        className="mt-4 text-sm text-red-500 hover:text-red-700 font-semibold"
-                    >
-                        Clear Results
-                    </button>
-                </div>
-            )}
-
-            {/* If the AI returns an empty array */}
-            {results && results.length === 0 && (
-                <div className="mt-4 p-4 bg-yellow-50 text-yellow-800 rounded-lg">
-                    No tickets matched that vibe. Try phrasing it differently!
-                </div>
-            )}
+      {(results || hasFailed) && (
+        <div className="absolute inset-x-0 top-13 z-40 rounded-xl bg-white p-3 text-[#12262B] shadow-2xl">
+          <div className="flex items-center justify-between pl-2">
+            <p className="font-bold">AI matches</p>
+            <button
+              type="button"
+              onClick={closeResults}
+              className="h-11 cursor-pointer rounded-lg px-3 font-semibold hover:bg-[#E6EDEF]"
+            >
+              Close
+            </button>
+          </div>
+          {hasFailed && <p className="p-2">The search didn&apos;t work. Try again in a moment.</p>}
+          {results?.length === 0 && <p className="p-2">No cards match. Try different words.</p>}
+          {results?.map((ticket) => (
+            <button
+              key={ticket.id}
+              type="button"
+              onClick={() => {
+                closeResults();
+                onOpenCard(ticket.id);
+              }}
+              className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2 text-left hover:bg-[#E6EDEF]"
+            >
+              <span className="min-w-0 truncate font-medium">{ticket.title}</span>
+              <span className="shrink-0 text-sm text-[#48626A]">{Math.round(ticket.similarity * 100)}% match</span>
+            </button>
+          ))}
         </div>
-    );
+      )}
+    </div>
+  );
 }

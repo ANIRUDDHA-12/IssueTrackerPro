@@ -1,16 +1,14 @@
 "use client"
 
-"use client"
-
 import { useState } from "react"
 import { addComment } from "@/app/actions/comments"
-import toast, { Toast } from "react-hot-toast"
+import toast from "react-hot-toast"
 
 type Comment = {
   id: string
   content: string
   created_at: string
-  profiles: { email: string } // Notice how perfectly Supabase types relational data!
+  profiles: { email: string } | null // Notice how perfectly Supabase types relational data!
 }
 
 export default function CommentsSection({ 
@@ -54,8 +52,8 @@ export default function CommentsSection({
   }
 
   return (
-    <div className="mt-8 border-t pt-6">
-      <h3 className="text-lg font-medium text-gray-900 mb-4">Discussion</h3>
+    <div className="mt-6">
+      <h3 className="text-lg font-bold mb-4">Comments</h3>
       
       {/* The Comment List */}
       <div className="space-y-4 mb-6">
@@ -80,13 +78,13 @@ export default function CommentsSection({
           type="text"
           name="content"
           placeholder="Add a comment..."
-          className="flex-1 rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+          className="flex-1 rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-[#17505C] focus:outline-none"
           disabled={isSubmitting}
         />
         <button
           type="submit"
           disabled={isSubmitting}
-          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+          className="rounded-md cursor-pointer bg-[#17505C] px-4 py-2 text-sm font-medium text-white hover:bg-[#0D3A44] disabled:opacity-50"
         >
           {isSubmitting ? "Sending..." : "Comment"}
         </button>

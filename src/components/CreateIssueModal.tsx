@@ -1,7 +1,6 @@
 "use client"
 
-import { useRouter, usePathname } from "next/navigation";
-import { useState, useEffect } from "react"; // Added useEffect
+import { useState, useEffect } from "react";
 import { createIssue, searchIssues, SearchResult } from "@/app/actions/issues"; 
 import toast from "react-hot-toast";
 
@@ -18,30 +17,35 @@ export default function CreateIssueModal(){
     const [isChecking, setIsChecking] = useState(false);
 
     useEffect(()=>{
-      if(title.length<5){
-        setDuplicates([])
-        return
-      }
+      if(title.trim().length<5) return
 
+      let cancelled = false
       const delayTimer = setTimeout(async ()=>{
         setIsChecking(true)
-        const results = await searchIssues(title)
-        console.log("RAW AI RESULTS:", results);
-
-        if(results){
-          // filtering for 80% matches amongst present tickets
-          const highMatches = results.filter(ticket=>ticket.similarity>=0.60)
-          console.log("2. FILTERED MATCHES:", highMatches);
-          setDuplicates(highMatches)
-          setIsChecking(false)
-        }
-        return ()=>clearTimeout(delayTimer)
+        const results = await searchIssues(title).catch(()=>null)
+        if(cancelled) return
+        // only warn about cards that are at least a 60% match
+        setDuplicates(results?.filter(ticket=>ticket.similarity>=0.60) ?? [])
+        setIsChecking(false)
       },800)
+
+      return ()=>{
+        cancelled = true
+        clearTimeout(delayTimer)
+      }
     },[title])
 
-    // 1. Initialize the router
-  const router = useRouter();
-  const pathname = usePathname();
+    function handleTitleChange(value:string){
+      setTitle(value)
+      setDuplicates([])
+      setIsChecking(false)
+    }
+
+    function closeModal(){
+      setIsOpen(false)
+      setError(null)
+      handleTitleChange("")
+    }
 
     async function handleSubmit(e:React.SubmitEvent<HTMLFormElement>){
         e.preventDefault()
@@ -52,19 +56,15 @@ export default function CreateIssueModal(){
     const formData = new FormData(e.currentTarget)
 
     // calling the server action
-    const result = await createIssue(formData)
+    const result = await createIssue(formData).catch(()=>({success:false,error:"Couldn't reach the server. Try again."}))
 
-    if(!result.success&& result.error){
-        setError(result.error)
-        setIsLoading(false)
+    setIsLoading(false)
+    if(!result.success){
+        setError(result.error ?? "The issue couldn't be created. Try again.")
+        return
     }
-    else{
-        // If successful, close the modal. (The Server Action handles the redirect/refresh.)
-        toast.success("Closing")
-        setIsLoading(false)
-        setIsOpen(false)
-    }
-    router.replace(pathname)
+    toast.success("Issue created")
+    closeModal()
     }
 
     return (
@@ -73,7 +73,7 @@ export default function CreateIssueModal(){
       <button
         type="button"
         onClick={() => setIsOpen(true)}
-        className=" relative z-10 cursor-pointer rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 transition-all duration-200"
+        className="h-11 cursor-pointer rounded-lg bg-[#F2B134] px-4 font-semibold text-[#12262B] hover:bg-[#FFC44D]"
       >
         + New Issue
       </button>
@@ -87,7 +87,9 @@ export default function CreateIssueModal(){
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-xl font-bold text-slate-900">Create New Issue</h2>
               <button 
-                onClick={() => setIsOpen(false)}
+                type="button"
+                aria-label="Close"
+                onClick={closeModal}
                 className="text-slate-500 hover:text-slate-700 transition-colors"
               >
                 ✕
@@ -105,15 +107,15 @@ export default function CreateIssueModal(){
 
               <div>
                 <label className="block text-sm font-medium text-slate-900">
-                    Title {isChecking && <span className="text-xs text-indigo-500 font-normal ml-2">AI is analyzing...</span>}
+                    Title {isChecking && <span className="text-xs text-[#17505C] font-normal ml-2">AI is analyzing...</span>}
                 </label>
                 <input
                   type="text"
                   name="title"
                   required
                   value={title} 
-                  onChange={(e) => setTitle(e.target.value)} 
-                  className="mt-1 block w-full bg-white border border-gray-300 rounded-lg px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all duration-200"
+                  onChange={(e) => handleTitleChange(e.target.value)} 
+                  className="mt-1 block w-full bg-white border border-gray-300 rounded-lg px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-[#17505C] focus:outline-none focus:ring-2 focus:ring-[#17505C] transition-all duration-200"
                   placeholder="e.g., Login button is broken"
                 />
               </div>
@@ -143,7 +145,7 @@ export default function CreateIssueModal(){
                   name="description"
                   required
                   rows={4}
-                  className="mt-1 block w-full bg-white border border-gray-300 rounded-lg px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all duration-200"
+                  className="mt-1 block w-full bg-white border border-gray-300 rounded-lg px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-[#17505C] focus:outline-none focus:ring-2 focus:ring-[#17505C] transition-all duration-200"
                   placeholder="Describe the issue in detail..."
                 />
               </div>
@@ -151,7 +153,7 @@ export default function CreateIssueModal(){
               <div className="mt-6 flex justify-end space-x-3">
                 <button
                   type="button"
-                  onClick={() => setIsOpen(false)}
+                  onClick={closeModal}
                   className="rounded-lg px-4 py-2 text-sm font-medium text-slate-500 hover:bg-gray-100 transition-all duration-200"
                 >
                   Cancel
@@ -159,7 +161,7 @@ export default function CreateIssueModal(){
                 <button
                   type="submit"
                   disabled={isLoading}
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:bg-indigo-400 transition-all duration-200"
+                  className="rounded-lg bg-[#17505C] px-4 py-2 text-sm font-medium text-white hover:bg-[#0D3A44] disabled:opacity-60 transition-all duration-200"
                 >
                   {isLoading ? "Creating..." : "Create Issue"}
                 </button>

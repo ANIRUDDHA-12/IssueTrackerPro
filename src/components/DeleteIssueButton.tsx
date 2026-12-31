@@ -1,32 +1,24 @@
-"use client"
-import { useTransition } from "react"
-import { deleteIssue } from "@/app/actions/issues"
+"use client";
 
-export  default  function DeleteIssueButton({issueId}:{issueId:string}){
-    const [isPending,startTransition]= useTransition()
+import { useTransition } from "react";
 
-    const handleDelete = () => {
-    if (window.confirm("Are you sure you want to delete this issue? This cannot be undone.")) {
-      startTransition(async () => {
-        // We capture the result of the server action this time
-        const result = await deleteIssue(issueId);
-        
-        // If the server action returns an error, we show it to the user!
-        if (result && !result.success) {
-          alert(`Failed to delete: ${result.error}`);
-        }
-      });
+export default function DeleteIssueButton({ onDelete }: { onDelete: () => Promise<void> }) {
+  const [isPending, startTransition] = useTransition();
+
+  function handleDelete() {
+    if (window.confirm("Delete this card? This can't be undone.")) {
+      startTransition(onDelete);
     }
-  };
+  }
 
-    return(
-        <button
+  return (
+    <button
+      type="button"
       onClick={handleDelete}
       disabled={isPending}
-      className="text-xs font-semibold text-red-600 hover:text-red-800 disabled:opacity-50"
+      className="h-11 cursor-pointer rounded-lg border border-[#A32A1C] px-4 font-semibold text-[#A32A1C] hover:bg-[#FBEDEA] disabled:opacity-50"
     >
-      {isPending ? "Deleting..." : "Delete"}
+      {isPending ? "Deleting…" : "Delete card"}
     </button>
-  )
-    
+  );
 }

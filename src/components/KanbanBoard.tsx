@@ -1,200 +1,264 @@
-"use client"
+"use client";
 
-import { DndContext,DragEndEvent } from "@dnd-kit/core";
-import IssueCard from "./IssueCard"
-import { useState,useEffect } from "react"
-import KanbanColumn from "./KanbanColumn"
-import { updateIssue } from "@/app/actions/issues";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  DndContext,
+  DragOverlay,
+  MouseSensor,
+  TouchSensor,
+  pointerWithin,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import toast from "react-hot-toast";
+import { createIssue, deleteIssue, updateIssue, updateIssueAssignee } from "@/app/actions/issues";
+import { LISTS, getBoardColor, saveBoardColor, type Issue, type Profile } from "@/lib/board";
 import { createClient } from "@/utils/supabase/client";
-import { patchFetch } from "next/dist/server/app-render/entry-base";
+import BoardHeader, { type QuickFilter } from "./BoardHeader";
+import CardDialog from "./CardDialog";
+import { CardFace } from "./IssueCard";
+import KanbanColumn from "./KanbanColumn";
 
+type Change = Partial<Pick<Issue, "status" | "assigned_to">>;
+type PendingChange = { token: number; change: Change };
+type ActionResult = { success: boolean; error?: string };
 
-
-// We define the shape of the data so TypeScript can catch our typos
-type Issue = {
-  id: string;
-  title: string;
-  description: string;
-  status: string;
-  priority: string;
-  type: string;
-  assigned_to:string | null
+function matchesSearch(issue: Issue, search: string) {
+  const text = `${issue.title} ${issue.description ?? ""}`.toLowerCase();
+  return text.includes(search.trim().toLowerCase());
 }
-
-type Profile = {email:string,id:string}
 
 export default function KanbanBoard({
-    initialIssues,
-    profiles
-}:{
-initialIssues:Issue[],
-profiles:Profile[]
-})
-{
-  // 1. Add the mounted state
-  const[isMounted,setIsMounted]=useState(false)
-    //  put the issues in React State so we can update them instantly when dragged
-  const [issues, setIssues] = useState<Issue[]>(initialIssues);
+  initialIssues,
+  profiles,
+  userId,
+  initialColorId,
+  loadError,
+}: {
+  initialIssues: Issue[];
+  profiles: Profile[];
+  userId: string;
+  initialColorId: string;
+  loadError: string | null;
+}) {
+  const [issues, setIssues] = useState(initialIssues);
+  const [lastInitial, setLastInitial] = useState(initialIssues);
+  // Unsaved changes sit on top of the saved cards, so a failed save undoes itself.
+  const [pending, setPending] = useState<Record<string, PendingChange>>({});
+  const nextToken = useRef(0);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [colorId, setColorId] = useState(initialColorId);
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<QuickFilter>("all");
+  const openId = useSearchParams().get("selectedIssue");
 
-  useEffect(()=>{
-    setIsMounted(true)
-  },[])
+  // Take fresh data whenever the server sends a new page.
+  if (initialIssues !== lastInitial) {
+    setLastInitial(initialIssues);
+    setIssues(initialIssues);
+  }
 
-  useEffect(()=>{
-    let supabaseClient:any
-    let channel:any
+  useEffect(() => {
+    const supabase = createClient();
+    let cancelled = false;
 
-    const setUpRadio = async ()=>{
-       supabaseClient = await createClient()
-
-      channel = supabaseClient
-        .channel('issues-sync')
-        .on(
-          `postgres_changes`,
-          {event:'*',schema:'public',table:'issues'},
-          (payload:any)=>{
-            console.log("Radio signal reached",payload);
-
-           if (payload.eventType === 'UPDATE') {
-                        setIssues((currentIssuesState) => {
-                            return currentIssuesState.map((currentIssue) => {
-                                if (currentIssue.id === payload.new.id) {
-                                    return payload.new as Issue; 
-                                } else {
-                                    return currentIssue;
-                                }
-                            });
-                        });
-                      }
-            if (payload.eventType === 'INSERT') {
-    setIssues((currentIssueState) => {
-        // 1. Check if the ticket is already in our React state
-        const ticketAlreadyExists = currentIssueState.some(
-            (issue) => issue.id === payload.new.id
-        );
-
-        // 2. If Next.js already fetched it, ignore the radio signal!
-        if (ticketAlreadyExists) {
-            return currentIssueState; 
+    const channel = supabase
+      .channel("issues-sync")
+      .on("postgres_changes", { event: "*", schema: "public", table: "issues" }, (payload) => {
+        if (payload.eventType === "DELETE") {
+          setIssues((all) => all.filter((issue) => issue.id !== payload.old.id));
+          return;
         }
+        const row = payload.new;
+        const fields = {
+          id: row.id,
+          title: row.title,
+          description: row.description,
+          status: row.status,
+          priority: row.priority,
+          type: row.type,
+          assigned_to: row.assigned_to,
+        };
+        setIssues((all) =>
+          all.some((issue) => issue.id === row.id)
+            ? all.map((issue) => (issue.id === row.id ? { ...issue, ...fields } : issue))
+            : [{ ...fields, comments: [] }, ...all]
+        );
+      });
 
-        // 3. If it's genuinely a new ticket (e.g. from another user's screen), add it!
-        return [
-            ...currentIssueState,
-            payload.new
-        ];
+    // Load the login session first, otherwise the channel joins as a guest.
+    supabase.realtime.setAuth().then(() => {
+      if (!cancelled) channel.subscribe();
     });
-}
-            if(payload.eventType === 'DELETE'){
-              setIssues((currentIssueState)=>currentIssueState.filter((remove)=>remove.id !==payload.old.id)
-              )
-            }       
-          }
-        ).subscribe()
 
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  const sensors = useSensors(
+    // A small movement starts a drag, so plain clicks still open the card.
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } })
+  );
+
+  const currentIssues = issues.map((issue) => ({ ...issue, ...pending[issue.id]?.change }));
+  const visibleIssues = currentIssues.filter(
+    (issue) =>
+      matchesSearch(issue, search) &&
+      (filter === "all" ||
+        (filter === "mine" && issue.assigned_to === userId) ||
+        (filter === "bugs" && issue.type === "BUG"))
+  );
+  const openIssue = currentIssues.find((issue) => issue.id === openId);
+  const draggingIssue = currentIssues.find((issue) => issue.id === draggingId);
+  const color = getBoardColor(colorId);
+
+  async function saveChange(id: string, change: Change, save: () => Promise<ActionResult>) {
+    const token = ++nextToken.current;
+    setPending((all) => ({ ...all, [id]: { token, change: { ...all[id]?.change, ...change } } }));
+
+    const result = await save().catch(() => ({
+      success: false,
+      error: "Couldn't reach the server. Check your connection and try again.",
+    }));
+
+    if (result.success) {
+      setIssues((all) => all.map((issue) => (issue.id === id ? { ...issue, ...change } : issue)));
+    } else {
+      toast.error(`Change not saved. ${result.error}`);
     }
-    setUpRadio();
+    setPending((all) => {
+      if (all[id]?.token !== token) return all;
+      const rest = { ...all };
+      delete rest[id];
+      return rest;
+    });
+  }
 
-    return ()=>{
-      if(supabaseClient && channel){
-        supabaseClient.removeChannel(channel)
-      }
+  function moveIssue(id: string, status: string) {
+    if (currentIssues.find((issue) => issue.id === id)?.status === status) return;
+    saveChange(id, { status }, () => updateIssue(id, status));
+  }
+
+  function handleDragEnd({ active, over }: DragEndEvent) {
+    setDraggingId(null);
+    if (over) moveIssue(String(active.id), String(over.id));
+  }
+
+  function setOpenCard(id: string | null) {
+    const params = new URLSearchParams(window.location.search);
+    if (id) params.set("selectedIssue", id);
+    else params.delete("selectedIssue");
+    const query = params.toString();
+    window.history.pushState(null, "", query ? `?${query}` : window.location.pathname);
+  }
+
+  async function addCard(title: string, status: string) {
+    const formData = new FormData();
+    formData.set("title", title);
+    formData.set("status", status);
+    const result = await createIssue(formData).catch(() => ({
+      success: false,
+      error: "Couldn't reach the server. Check your connection and try again.",
+    }));
+    if (!result.success) toast.error(`Card not added. ${result.error}`);
+    return result.success;
+  }
+
+  async function removeIssue(id: string) {
+    const result = await deleteIssue(id);
+    if (!result.success) {
+      toast.error(`Card not deleted. ${result.error}`);
+      return;
     }
-  },[])
+    setIssues((all) => all.filter((issue) => issue.id !== id));
+    setOpenCard(null);
+    toast.success("Card deleted");
+  }
 
+  return (
+    <>
+      <div
+        inert={Boolean(openIssue)}
+        className="flex h-dvh flex-col text-[15px] text-[#12262B] transition-colors duration-300 motion-reduce:transition-none"
+        style={{ backgroundColor: color.board }}
+      >
+        <BoardHeader
+          color={color}
+          onColorChange={(id) => {
+            setColorId(id);
+            saveBoardColor(id);
+          }}
+          search={search}
+          onSearchChange={setSearch}
+          filter={filter}
+          onFilterChange={setFilter}
+          cardCount={visibleIssues.length}
+          onOpenCard={setOpenCard}
+        />
 
+        {loadError && (
+          <p role="alert" className="mx-5 mb-3 rounded-lg bg-white p-4 text-[#A32A1C]">
+            The cards couldn&apos;t be loaded. {loadError}
+          </p>
+        )}
 
-  // 3. If the browser hasn't taken over yet, render an empty skeleton or null.
-  // This guarantees the server render perfectly matches the initial client render.
-  if (!isMounted) {
-    return (
-      <div className="flex h-96 items-center justify-center">
-        <p className="text-gray-500">Loading board...</p>
+        <DndContext
+          id="board"
+          sensors={sensors}
+          collisionDetection={pointerWithin}
+          accessibility={{
+            screenReaderInstructions: {
+              draggable: "Press Enter to open this card. You can move it to another list from there.",
+            },
+          }}
+          onDragStart={({ active }) => setDraggingId(String(active.id))}
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => setDraggingId(null)}
+        >
+          <main className="flex min-h-0 flex-1 gap-3.5 overflow-x-auto px-5 pb-5">
+            {LISTS.map((list) => (
+              <KanbanColumn
+                key={list.id}
+                id={list.id}
+                name={list.name}
+                issues={visibleIssues.filter((issue) => issue.status === list.id)}
+                profiles={profiles}
+                isFiltered={filter !== "all" || search.trim() !== ""}
+                onOpenCard={setOpenCard}
+                onAddCard={addCard}
+              />
+            ))}
+          </main>
+          <DragOverlay dropAnimation={null}>
+            {draggingIssue && (
+              <div className="rotate-3 cursor-grabbing rounded-lg shadow-2xl motion-reduce:rotate-0">
+                <CardFace issue={draggingIssue} profiles={profiles} />
+              </div>
+            )}
+          </DragOverlay>
+        </DndContext>
       </div>
-    );
-  }
-  
 
-    // safely default to empty array if no array there
-    const openIssues= issues?.filter((i)=>i.status==="OPEN") || []
-  const inProgressIssues = issues?.filter((i) => i.status === "IN_PROGRESS" || i.status === "IN_REVIEW") || [];
-  const doneIssues = issues?.filter((i) => i.status === "DONE") || [];
-
-  // The Referee: This runs the exact millisecond you let go of the mouse
-  async function handleDragEnd(event:DragEndEvent){
-    const{active,over} = event
-
-    // if dragged and dropped outside the box ,do nothing
-    if(!over) return
-
-    const issueId= active.id as string
-    const newStatus = over.id as string
-
-    const draggedIssue = issues.find((issue)=>issue.id === issueId)
-
-    console.log("You've picked up the id card:",active.id)
-    console.log("You dropped it in column:",over?.id)
-
-    if (!draggedIssue || draggedIssue.status === newStatus) return;
-
-    // 3. THE OPTIMISTIC UI UPDATE (YOUR TURN)
-    // We need to instantly update the 'issues' array in React State so the card moves on screen.
-    // Use setIssues() to map over the existing issues. 
-    // If the issue.id matches the dragged issueId, change its status to newStatus.
-    
-    // YOUR CODE GOES HERE:
-    // setIssues((currentIssues) => ... );
-
-    // 3. THE OPTIMISTIC UI UPDATE
-    setIssues((currentIssues) => 
-      currentIssues.map((issue) => 
-        issue.id === issueId 
-          ? { ...issue, status: newStatus } // Match found! Copy the issue, change status
-          : issue                           // No match. Leave it exactly as is.
-      )
-    );
-
-
-    // 4. The Background Database Save
-    // The UI already updated instantly, now we quietly save it to Supabase
-    const result = await updateIssue(issueId, newStatus);
-    
-    if (result && !result.success) {
-      // If the database fails (e.g., they lost internet), we should ideally revert the UI,
-      // but for now, we will just alert them.
-      alert(`Failed to save: ${result.error}`);
-    }
-  }
-  return(
-    <DndContext onDragEnd={handleDragEnd}>
-        {/* 3. The Kanban Grid Layout */}
-        <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-3">
-
-          {/* Column 1: TO DO */}
-        <KanbanColumn id="OPEN" title="To Do" count={openIssues.length}>
-          {openIssues.map((issue) => (
-            <IssueCard key={issue.id} issue={issue} profiles={profiles || []} />
-          ))}
-        </KanbanColumn>
-          
-          
-
-          {/* Column 2: IN PROGRESS */}
-        <KanbanColumn id="IN_PROGRESS" title="In Progress" count={inProgressIssues.length}>
-          {inProgressIssues.map((issue) => (
-            <IssueCard key={issue.id} issue={issue} profiles={profiles || []} />
-          ))}
-        </KanbanColumn>
-
-          {/* Column 3: DONE */}
-        <KanbanColumn id="DONE" title="Done" count={doneIssues.length}>
-          {doneIssues.map((issue) => (
-            <IssueCard key={issue.id} issue={issue} profiles={profiles || []} />
-          ))}
-        </KanbanColumn>
-
-        </div>
-    </DndContext>
-  )
+      {openIssue && (
+        <CardDialog
+          key={openIssue.id}
+          issue={openIssue}
+          profiles={profiles}
+          onClose={() => setOpenCard(null)}
+          onStatusChange={(status) => moveIssue(openIssue.id, status)}
+          onAssigneeChange={(assigneeId) =>
+            saveChange(openIssue.id, { assigned_to: assigneeId }, () =>
+              updateIssueAssignee(openIssue.id, assigneeId)
+            )
+          }
+          onDelete={() => removeIssue(openIssue.id)}
+        />
+      )}
+    </>
+  );
 }
-

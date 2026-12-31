@@ -2,36 +2,41 @@
 import { createClient } from "@/utils/supabase/server"
 import { revalidatePath } from "next/cache"
 import { resend } from "@/utils/resend"
-import { autoTagIssue } from "./ai"
-import {generateCordinates} from "./ai"
+import { autoTagIssue, generateCordinates } from "@/lib/ai"
+import { isListId } from "@/lib/board"
 
 export type CreateIssueResult = {success:boolean,error?:string}
 
-export async function createIssue(formData:FormData){
-    const title = formData.get('title') as string
-    const description = formData.get('description') as string
-     const aiResponse = await autoTagIssue(title,description)
-
-     const embedText = title + ":" + description
-      const embeddingCoordinates = await generateCordinates(embedText)
-
-     const finalPriority = aiResponse?.priority || "LOW";
-    const finalType = aiResponse?.type || "TASK";
-    // const priority = formData.get('priority') as string
-    // const type = formData.get('type') as string
-
+export async function createIssue(formData:FormData):Promise<CreateIssueResult>{
     const supabase = await createClient()
     const {data,error:authError} = await supabase.auth.getUser()
 
     if(authError || !data.user){
-        throw new Error('User not authenticated')
+        return({success:false,error:"Please log in again."})
     }
 
+    const title = String(formData.get('title') ?? "").trim()
+    const description = String(formData.get('description') ?? "").trim()
+    const status = String(formData.get('status') ?? "OPEN")
+
+    if(!title){
+        return({success:false,error:"Give the card a title."})
+    }
+    if(!isListId(status)){
+        return({success:false,error:"That list doesn't exist."})
+    }
+
+    const [aiResponse,embeddingCoordinates] = await Promise.all([
+        autoTagIssue(title,description),
+        generateCordinates(title + ":" + description)
+    ])
+
     const { error}= await supabase.from('issues').insert({
-        title: title as string,
-        description: description as string,
-        priority: finalPriority as string,
-        type: finalType as string,
+        title,
+        description,
+        status,
+        priority: aiResponse?.priority || "LOW",
+        type: aiResponse?.type || "TASK",
         created_by: data.user.id,
         embedding:embeddingCoordinates
     })
@@ -49,16 +54,25 @@ export async function updateIssue(issueId:string,newStatus:string){
 
     const{data,error:authError} = await supabase.auth.getUser()
     if(authError || !data.user){
-        return ({success:false,error:"Unauthorized"})
+        return ({success:false,error:"Please log in again."})
     }
 
-    const {error}= await supabase
+    if(!isListId(newStatus)){
+        return({success:false,error:"That list doesn't exist."})
+    }
+
+    const {data:updated,error}= await supabase
     .from("issues")
     .update({status:newStatus})
     .eq("id",issueId)
+    .select("id")
 
     if(error){
         return({success:false,error:error.message})
+    }
+    // Access rules block a change silently: no error, but no row comes back.
+    if(updated.length === 0){
+        return({success:false,error:"You don't have permission to move this card."})
     }
 
     if(newStatus === "DONE"){
@@ -85,7 +99,7 @@ export async function deleteIssue(issueId:string){
     const {data,error:authError}  = await supabase.auth.getUser()
 
     if(authError || !data.user){
-        return({success:false,error:"Unauthorized"})
+        return({success:false,error:"Please log in again."})
     }
 
     const {data:adminData,error:adminError} = await supabase
@@ -94,18 +108,21 @@ export async function deleteIssue(issueId:string){
     .eq("user_id",data.user.id)
     .single()
 
-    console.log("BOUNCER DATA:", adminData, "BOUNCER ERROR:", adminError)
     if (adminError || !adminData) {
         return { success: false, error: "Access Denied: Admins Only" };
     }
 
-    const {error} = await supabase
+    const {data:deleted,error} = await supabase
     .from("issues")
     .delete()
     .eq("id",issueId)
+    .select("id")
 
     if(error){
         return({success:false,error:error.message})
+    }
+    if(deleted.length === 0){
+        return({success:false,error:"You don't have permission to delete this card."})
     }
     
     revalidatePath("/dashboard")
@@ -118,16 +135,20 @@ export async function updateIssueAssignee(issueId: string, assigneeId: string | 
 
     const { data, error: authError } = await supabase.auth.getUser();
     if (authError || !data.user) {
-        return { success: false, error: "Unauthorized" };
+        return { success: false, error:"Please log in again." };
     }
 
-    const { error } = await supabase
+    const { data: updated, error } = await supabase
         .from("issues")
         .update({ assigned_to: assigneeId })
-        .eq("id", issueId);  
+        .eq("id", issueId)
+        .select("id");
 
     if (error) {
         return { success: false, error: error.message };
+    }
+    if (updated.length === 0) {
+        return { success: false, error: "You don't have permission to change this card." };
     }
 
 
@@ -168,6 +189,10 @@ export interface SearchResult{
 
 export async function searchIssues(seearchQuery:string):Promise<SearchResult [] | null>{
     const supabase = await createClient()
+    const {data:auth,error:authError} = await supabase.auth.getUser()
+    if(authError || !auth.user){
+        return null
+    }
 
     try{
         const queryCoordinates = await generateCordinates(seearchQuery)
@@ -190,6 +215,10 @@ export async function searchIssues(seearchQuery:string):Promise<SearchResult [] 
 
 export async function getNearIssues(id:string,title:string,description:string):Promise<SearchResult [] | null>{
     const supabase  = await createClient()
+    const {data:auth,error:authError} = await supabase.auth.getUser()
+    if(authError || !auth.user){
+        return null
+    }
 
     const queryEmbedding = await generateCordinates(title + " : "+ description)
      
@@ -210,6 +239,10 @@ export async function getNearIssues(id:string,title:string,description:string):P
 
 export async function backfillOldTickets() {
     const supabase = await createClient();
+    const {data:auth,error:authError} = await supabase.auth.getUser()
+    if(authError || !auth.user){
+        return { success: false, error:"Please log in again." }
+    }
 
     // STEP 1: Fetch the Ghosts
     // Write a Supabase query to SELECT all columns FROM "issues" 

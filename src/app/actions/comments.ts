@@ -9,7 +9,7 @@ export async function addComment(issueId: string, content: string) {
     // 1. The Security Check
     const { data, error: authError } = await supabase.auth.getUser()
     if (authError || !data.user) {
-        return { success: false, error: "Unauthorized" }
+        return { success: false, error: "Please log in again." }
     }
 
 
