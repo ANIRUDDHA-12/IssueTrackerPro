@@ -15,6 +15,8 @@ export type Issue = {
   priority: string;
   type: string;
   assigned_to: string | null;
+  // Lower numbers sit higher in the list.
+  position: number;
   comments: IssueComment[];
 };
 
@@ -27,6 +29,36 @@ export const LISTS = [
 
 export function isListId(value: string) {
   return LISTS.some((list) => list.id === value);
+}
+
+export function byPosition(a: Issue, b: Issue) {
+  return a.position - b.position || a.id.localeCompare(b.id);
+}
+
+/**
+ * Finds the positions to save so that a card lands at `index` in `cards`,
+ * the sorted cards of the target list without the moved card itself.
+ * Usually only the moved card changes. The result is in saving order.
+ */
+export function getPositionsForMove(id: string, cards: Issue[], index: number) {
+  const above = cards[index - 1]?.position;
+  const below = cards[index]?.position;
+
+  if (above === undefined && below === undefined) return [{ id, position: 0 }];
+  if (above === undefined) return [{ id, position: below - 1 }];
+  if (below === undefined) return [{ id, position: above + 1 }];
+
+  const middle = (above + below) / 2;
+  if (middle > above && middle < below) return [{ id, position: middle }];
+
+  // No number fits between the two, so push the cards above up to make room.
+  let position = below - 1;
+  const moves = [{ id, position }];
+  for (let i = index - 1; i >= 0 && cards[i].position >= position; i--) {
+    position -= 1;
+    moves.unshift({ id: cards[i].id, position });
+  }
+  return moves;
 }
 
 // Every pair keeps white text readable, so any choice is safe.

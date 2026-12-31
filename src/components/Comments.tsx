@@ -1,94 +1,87 @@
-"use client"
+"use client";
 
-import { useState } from "react"
-import { addComment } from "@/app/actions/comments"
-import toast from "react-hot-toast"
+import { useState } from "react";
+import toast from "react-hot-toast";
+import { addComment } from "@/app/actions/comments";
+import { getAvatar, type IssueComment, type Profile } from "@/lib/board";
 
-type Comment = {
-  id: string
-  content: string
-  created_at: string
-  profiles: { email: string } | null // Notice how perfectly Supabase types relational data!
-}
-
-export default function CommentsSection({ 
-  issueId, 
-  initialComments 
-}: { 
-  issueId: string
-  initialComments: Comment[] 
+export default function Comments({
+  issueId,
+  comments,
+  profiles,
+}: {
+  issueId: string;
+  comments: IssueComment[];
+  profiles: Profile[];
 }) {
-  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [draft, setDraft] = useState("");
+  const [isSending, setIsSending] = useState(false);
+  const oldestFirst = [...comments].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 
   async function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
-    e.preventDefault()
-    setIsSubmitting(true)
-    
-    // 1. Grab the form data
-    const formData = new FormData(e.currentTarget)
-    const content = formData.get("content") as string
-    
-    if (!content) {
-        setIsSubmitting(false)
-        return
-    }
-
-    // 2. THE ACTION CALL (YOUR TURN)
-    // How do you call the addComment server action you just wrote?
-    // What do you do if it fails? What do you do if it succeeds?
-
-    const result = await addComment(issueId,content)
-
-    if(result?.error){
-        toast.error(result.error)
-    }
-    else{
-        toast.success("comment posted")
-    }
-
-    // 3. Reset the form
-    ;(e.target as HTMLFormElement).reset()
-    setIsSubmitting(false)
+    e.preventDefault();
+    if (!draft.trim() || isSending) return;
+    setIsSending(true);
+    const result = await addComment(issueId, draft.trim()).catch(() => ({
+      success: false,
+      error: "Couldn't reach the server. Check your connection and try again.",
+    }));
+    setIsSending(false);
+    // On failure the text stays, so nothing has to be typed again.
+    if (result.success) setDraft("");
+    else toast.error(`Comment not added. ${result.error}`);
   }
 
   return (
-    <div className="mt-6">
-      <h3 className="text-lg font-bold mb-4">Comments</h3>
-      
-      {/* The Comment List */}
-      <div className="space-y-4 mb-6">
-        {initialComments.length === 0 ? (
-          <p className="text-sm text-gray-500">No comments yet. Start the conversation!</p>
-        ) : (
-          initialComments.map((comment) => (
-            <div key={comment.id} className="bg-gray-50 rounded-lg p-4">
-              <div className="flex justify-between items-center mb-2">
-                <span className="text-sm font-semibold text-gray-700">{comment.profiles?.email}</span>
-                <span className="text-xs text-gray-500">{new Date(comment.created_at).toLocaleDateString()}</span>
+    <section>
+      <h3 className="mb-3 text-lg font-bold">Comments</h3>
+      {oldestFirst.length === 0 && <p className="mb-3 text-[#48626A]">No comments yet.</p>}
+      <ul className="space-y-4">
+        {oldestFirst.map((comment) => {
+          const author = profiles.find((profile) => profile.email === comment.profiles?.email);
+          const avatar = author && getAvatar(author);
+          return (
+            <li key={comment.id} className="flex gap-3">
+              <span
+                aria-hidden="true"
+                className="grid size-9 shrink-0 place-items-center rounded-full text-[13px] font-bold text-white"
+                style={{ backgroundColor: avatar?.color ?? "#48626A" }}
+              >
+                {avatar?.initials ?? "?"}
+              </span>
+              <div className="min-w-0">
+                <p className="wrap-break-word font-semibold">
+                  {comment.profiles?.email ?? "Unknown person"}{" "}
+                  <span className="font-normal text-[#48626A]" suppressHydrationWarning>
+                    {new Date(comment.created_at).toLocaleString(undefined, {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                  </span>
+                </p>
+                <p className="whitespace-pre-wrap wrap-break-word">{comment.content}</p>
               </div>
-              <p className="text-sm text-gray-700">{comment.content}</p>
-            </div>
-          ))
-        )}
-      </div>
-
-      {/* The Input Form */}
-      <form onSubmit={handleSubmit} className="flex gap-2">
+            </li>
+          );
+        })}
+      </ul>
+      <form onSubmit={handleSubmit} className="mt-4 flex flex-wrap gap-2">
         <input
-          type="text"
-          name="content"
-          placeholder="Add a comment..."
-          className="flex-1 rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-[#17505C] focus:outline-none"
-          disabled={isSubmitting}
+          aria-label="Write a comment"
+          placeholder="Write a comment"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          readOnly={isSending}
+          className="h-11 min-w-0 flex-[1_1_220px] rounded-lg border border-[#6B858C] px-3 placeholder:text-[#546E76]"
         />
         <button
           type="submit"
-          disabled={isSubmitting}
-          className="rounded-md cursor-pointer bg-[#17505C] px-4 py-2 text-sm font-medium text-white hover:bg-[#0D3A44] disabled:opacity-50"
+          disabled={isSending}
+          className="h-11 cursor-pointer rounded-lg bg-[#17505C] px-4 font-semibold text-white hover:bg-[#0D3A44] disabled:opacity-70"
         >
-          {isSubmitting ? "Sending..." : "Comment"}
+          {isSending ? "Sending…" : "Comment"}
         </button>
       </form>
-    </div>
-  )
+    </section>
+  );
 }

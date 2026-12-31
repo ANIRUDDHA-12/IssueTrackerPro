@@ -19,11 +19,17 @@ export default async function DashboardPage() {
     supabase
       .from("issues")
       .select(
-        "id, title, description, status, priority, type, assigned_to, comments (id, content, created_at, profiles (email))"
+        "id, title, description, status, priority, type, assigned_to, position, comments (id, content, created_at, profiles (email))"
       )
-      .order("created_at", { ascending: false }),
+      .order("position"),
     supabase.from("profiles").select("id, email"),
   ]);
+
+  // Postgres code 42703: a column is missing.
+  const loadError =
+    issuesResult.error?.code === "42703"
+      ? "The database needs an update first: run database/001-card-position.sql in the Supabase SQL Editor, then reload."
+      : (issuesResult.error?.message ?? null);
 
   return (
     <div className={boardFont.className}>
@@ -32,7 +38,7 @@ export default async function DashboardPage() {
         profiles={(profilesResult.data ?? []) as Profile[]}
         userId={auth.user.id}
         initialColorId={getBoardColor(cookieStore.get(BOARD_COLOR_COOKIE)?.value).id}
-        loadError={issuesResult.error?.message ?? null}
+        loadError={loadError}
       />
       <Chatbot />
     </div>

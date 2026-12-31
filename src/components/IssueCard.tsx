@@ -25,6 +25,7 @@ export default function IssueCard({
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      data-card-id={issue.id}
       onClick={() => onOpen(issue.id)}
       onKeyDown={(e) => {
         if (e.key !== "Enter" && e.key !== " ") return;
@@ -40,23 +41,30 @@ export default function IssueCard({
   );
 }
 
-export function CardFace({ issue, profiles }: { issue: Issue; profiles: Profile[] }) {
+export function CardTags({ issue }: { issue: Issue }) {
   const type = TYPES[issue.type] ?? TYPES.TASK;
+  const isUrgent = issue.priority === "CRITICAL" || issue.priority === "HIGH";
+
+  return (
+    <div className="flex gap-1.5 text-[13px] font-semibold">
+      <span className={`rounded px-2 py-0.5 ${type.style}`}>{type.name}</span>
+      {isUrgent && (
+        <span className="rounded bg-[#A32A1C] px-2 py-0.5 text-white">
+          {issue.priority === "CRITICAL" ? "Critical" : "High"}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function CardFace({ issue, profiles }: { issue: Issue; profiles: Profile[] }) {
   const assignee = profiles.find((profile) => profile.id === issue.assigned_to);
   const avatar = assignee && getAvatar(assignee);
-  const isUrgent = issue.priority === "CRITICAL" || issue.priority === "HIGH";
   const commentCount = issue.comments.length;
 
   return (
     <div className="flex flex-col gap-2 rounded-lg bg-white p-3 text-left text-[#12262B]">
-      <div className="flex gap-1.5 text-[13px] font-semibold">
-        <span className={`rounded px-2 py-0.5 ${type.style}`}>{type.name}</span>
-        {isUrgent && (
-          <span className="rounded bg-[#A32A1C] px-2 py-0.5 text-white">
-            {issue.priority === "CRITICAL" ? "Critical" : "High"}
-          </span>
-        )}
-      </div>
+      <CardTags issue={issue} />
       <p className="wrap-break-word text-base font-medium leading-snug">{issue.title}</p>
       {(commentCount > 0 || avatar) && (
         <div className="flex min-h-7 items-center justify-between text-sm text-[#48626A]">

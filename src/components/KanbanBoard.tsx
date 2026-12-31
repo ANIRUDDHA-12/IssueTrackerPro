@@ -10,20 +10,48 @@ import {
   pointerWithin,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
+  type DragMoveEvent,
 } from "@dnd-kit/core";
 import toast from "react-hot-toast";
-import { createIssue, deleteIssue, updateIssue, updateIssueAssignee } from "@/app/actions/issues";
-import { LISTS, getBoardColor, saveBoardColor, type Issue, type Profile } from "@/lib/board";
+import {
+  createIssue,
+  deleteIssue,
+  updateIssue,
+  updateIssueAssignee,
+  updateIssueText,
+} from "@/app/actions/issues";
+import {
+  LISTS,
+  byPosition,
+  getBoardColor,
+  getPositionsForMove,
+  saveBoardColor,
+  type Issue,
+  type Profile,
+} from "@/lib/board";
 import { createClient } from "@/utils/supabase/client";
 import BoardHeader, { type QuickFilter } from "./BoardHeader";
 import CardDialog from "./CardDialog";
 import { CardFace } from "./IssueCard";
-import KanbanColumn from "./KanbanColumn";
+import KanbanColumn, { getDropIndex } from "./KanbanColumn";
 
-type Change = Partial<Pick<Issue, "status" | "assigned_to">>;
+type Change = Partial<Pick<Issue, "status" | "assigned_to" | "position">>;
 type PendingChange = { token: number; change: Change };
+type DropTarget = { listId: string; index: number };
 type ActionResult = { success: boolean; error?: string };
+
+// Finds the list under the pointer and passes the pointer's height along with it.
+const findList: CollisionDetection = (args) => {
+  const list = pointerWithin({
+    ...args,
+    droppableContainers: args.droppableContainers.filter(({ id }) => String(id).startsWith("list-")),
+  })[0];
+  if (!list) return [];
+  const listId = list.data?.droppableContainer.data.current.listId;
+  return [{ id: `cards-${listId}`, data: { pointerY: args.pointerCoordinates?.y } }];
+};
 
 function matchesSearch(issue: Issue, search: string) {
   const text = `${issue.title} ${issue.description ?? ""}`.toLowerCase();
@@ -49,6 +77,8 @@ export default function KanbanBoard({
   const [pending, setPending] = useState<Record<string, PendingChange>>({});
   const nextToken = useRef(0);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  // Where the dragged card would land. Null means it goes back to its old place.
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const [colorId, setColorId] = useState(initialColorId);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<QuickFilter>("all");
@@ -72,7 +102,7 @@ export default function KanbanBoard({
           return;
         }
         const row = payload.new;
-        const fields = {
+        const fields: Omit<Issue, "comments"> = {
           id: row.id,
           title: row.title,
           description: row.description,
@@ -80,10 +110,15 @@ export default function KanbanBoard({
           priority: row.priority,
           type: row.type,
           assigned_to: row.assigned_to,
+          position: row.position,
         };
+        // Long text that didn't change is left out of the message, so keep what we have.
+        const changed = Object.fromEntries(
+          Object.entries(fields).filter(([, value]) => value !== undefined)
+        );
         setIssues((all) =>
           all.some((issue) => issue.id === row.id)
-            ? all.map((issue) => (issue.id === row.id ? { ...issue, ...fields } : issue))
+            ? all.map((issue) => (issue.id === row.id ? { ...issue, ...changed } : issue))
             : [{ ...fields, comments: [] }, ...all]
         );
       });
@@ -105,7 +140,9 @@ export default function KanbanBoard({
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } })
   );
 
-  const currentIssues = issues.map((issue) => ({ ...issue, ...pending[issue.id]?.change }));
+  const currentIssues = issues
+    .map((issue) => ({ ...issue, ...pending[issue.id]?.change }))
+    .sort(byPosition);
   const visibleIssues = currentIssues.filter(
     (issue) =>
       matchesSearch(issue, search) &&
@@ -139,14 +176,60 @@ export default function KanbanBoard({
     });
   }
 
-  function moveIssue(id: string, status: string) {
-    if (currentIssues.find((issue) => issue.id === id)?.status === status) return;
-    saveChange(id, { status }, () => updateIssue(id, status));
+  /** Puts a card at `index` among the cards shown in a list. */
+  function moveIssue(id: string, status: string, index: number) {
+    const issue = currentIssues.find((item) => item.id === id);
+    if (!issue) return;
+    const isSameList = issue.status === status;
+    const shown = visibleIssues.filter((item) => item.status === status);
+    if (isSameList && shown.findIndex((item) => item.id === id) === index) return;
+
+    // A filter can hide cards, so find the place in the full list.
+    const cards = currentIssues.filter((item) => item.status === status && item.id !== id);
+    const cardAbove = shown.filter((item) => item.id !== id)[index - 1];
+    const fullIndex = cardAbove ? cards.findIndex((item) => item.id === cardAbove.id) + 1 : 0;
+
+    for (const move of getPositionsForMove(id, cards, fullIndex)) {
+      const change: Change = { position: move.position };
+      if (move.id === id && !isSameList) change.status = status;
+      saveChange(move.id, change, () => updateIssue(move.id, change));
+    }
   }
 
-  function handleDragEnd({ active, over }: DragEndEvent) {
+  function getDropTarget({ active, over, collisions }: DragMoveEvent | DragEndEvent) {
+    const listId = over?.data.current?.listId;
+    const pointerY = collisions?.[0]?.data?.pointerY;
+    if (listId === undefined || pointerY === undefined) return null;
+    return { listId, index: getDropIndex(listId, pointerY, String(active.id)) };
+  }
+
+  function handleDragMove(event: DragMoveEvent) {
+    const target = getDropTarget(event);
+    setDropTarget((last) =>
+      last?.listId === target?.listId && last?.index === target?.index ? last : target
+    );
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    // Read the final pointer position: after a quick flick the board may be a step behind.
+    const target = getDropTarget(event);
+    if (target) moveIssue(String(event.active.id), target.listId, target.index);
+    stopDragging();
+  }
+
+  function stopDragging() {
     setDraggingId(null);
-    if (over) moveIssue(String(active.id), String(over.id));
+    setDropTarget(null);
+  }
+
+  function getListCards(listId: string) {
+    const cards = visibleIssues.filter((issue) => issue.status === listId);
+    if (!draggingIssue || !dropTarget) return cards;
+    // While dragging, show the card where it would land.
+    const others = cards.filter((issue) => issue.id !== draggingId);
+    return dropTarget.listId === listId
+      ? [...others.slice(0, dropTarget.index), draggingIssue, ...others.slice(dropTarget.index)]
+      : others;
   }
 
   function setOpenCard(id: string | null) {
@@ -166,6 +249,19 @@ export default function KanbanBoard({
       error: "Couldn't reach the server. Check your connection and try again.",
     }));
     if (!result.success) toast.error(`Card not added. ${result.error}`);
+    return result.success;
+  }
+
+  async function saveText(id: string, change: { title?: string; description?: string }) {
+    const result = await updateIssueText(id, change).catch(() => ({
+      success: false,
+      error: "Couldn't reach the server. Check your connection and try again.",
+    }));
+    if (result.success) {
+      setIssues((all) => all.map((issue) => (issue.id === id ? { ...issue, ...change } : issue)));
+    } else {
+      toast.error(`Change not saved. ${result.error}`);
+    }
     return result.success;
   }
 
@@ -210,15 +306,16 @@ export default function KanbanBoard({
         <DndContext
           id="board"
           sensors={sensors}
-          collisionDetection={pointerWithin}
+          collisionDetection={findList}
           accessibility={{
             screenReaderInstructions: {
               draggable: "Press Enter to open this card. You can move it to another list from there.",
             },
           }}
           onDragStart={({ active }) => setDraggingId(String(active.id))}
+          onDragMove={handleDragMove}
           onDragEnd={handleDragEnd}
-          onDragCancel={() => setDraggingId(null)}
+          onDragCancel={stopDragging}
         >
           <main className="flex min-h-0 flex-1 gap-3.5 overflow-x-auto px-5 pb-5">
             {LISTS.map((list) => (
@@ -226,8 +323,9 @@ export default function KanbanBoard({
                 key={list.id}
                 id={list.id}
                 name={list.name}
-                issues={visibleIssues.filter((issue) => issue.status === list.id)}
+                issues={getListCards(list.id)}
                 profiles={profiles}
+                draggingId={draggingId}
                 isFiltered={filter !== "all" || search.trim() !== ""}
                 onOpenCard={setOpenCard}
                 onAddCard={addCard}
@@ -250,7 +348,8 @@ export default function KanbanBoard({
           issue={openIssue}
           profiles={profiles}
           onClose={() => setOpenCard(null)}
-          onStatusChange={(status) => moveIssue(openIssue.id, status)}
+          onSaveText={(change) => saveText(openIssue.id, change)}
+          onStatusChange={(status) => moveIssue(openIssue.id, status, 0)}
           onAssigneeChange={(assigneeId) =>
             saveChange(openIssue.id, { assigned_to: assigneeId }, () =>
               updateIssueAssignee(openIssue.id, assigneeId)

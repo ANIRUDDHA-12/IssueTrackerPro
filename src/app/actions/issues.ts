@@ -1,6 +1,7 @@
 "use server"
 import { createClient } from "@/utils/supabase/server"
 import { revalidatePath } from "next/cache"
+import { after } from "next/server"
 import { resend } from "@/utils/resend"
 import { autoTagIssue, generateCordinates } from "@/lib/ai"
 import { isListId } from "@/lib/board"
@@ -49,7 +50,7 @@ export async function createIssue(formData:FormData):Promise<CreateIssueResult>{
     return{success:true}
 }
 
-export async function updateIssue(issueId:string,newStatus:string){
+export async function updateIssue(issueId:string,change:{status?:string,position?:number}){
     const supabase = await createClient()
 
     const{data,error:authError} = await supabase.auth.getUser()
@@ -57,13 +58,19 @@ export async function updateIssue(issueId:string,newStatus:string){
         return ({success:false,error:"Please log in again."})
     }
 
-    if(!isListId(newStatus)){
-        return({success:false,error:"That list doesn't exist."})
+    const fields:{status?:string,position?:number} = {}
+    if(change.status !== undefined){
+        if(!isListId(change.status)) return({success:false,error:"That list doesn't exist."})
+        fields.status = change.status
+    }
+    if(change.position !== undefined){
+        if(!Number.isFinite(change.position)) return({success:false,error:"That position isn't valid."})
+        fields.position = change.position
     }
 
     const {data:updated,error}= await supabase
     .from("issues")
-    .update({status:newStatus})
+    .update(fields)
     .eq("id",issueId)
     .select("id")
 
@@ -75,7 +82,7 @@ export async function updateIssue(issueId:string,newStatus:string){
         return({success:false,error:"You don't have permission to move this card."})
     }
 
-    if(newStatus === "DONE"){
+    if(fields.status === "DONE"){
         const message = {
             content: `TASK COMPLETED TICKET ${issueId} WAS JUST MOVED TO DONE`
         }
@@ -91,6 +98,49 @@ export async function updateIssue(issueId:string,newStatus:string){
     }
         revalidatePath("/dashboard")
     return {success:true}
+}
+
+export async function updateIssueText(issueId:string,change:{title?:string,description?:string}){
+    const supabase = await createClient()
+
+    const {data,error:authError} = await supabase.auth.getUser()
+    if(authError || !data.user){
+        return({success:false,error:"Please log in again."})
+    }
+
+    const fields:{title?:string,description?:string} = {}
+    if(change.title !== undefined){
+        fields.title = String(change.title).trim()
+        if(!fields.title) return({success:false,error:"Give the card a title."})
+    }
+    if(change.description !== undefined){
+        fields.description = String(change.description).trim()
+    }
+
+    const {data:updated,error} = await supabase
+    .from("issues")
+    .update(fields)
+    .eq("id",issueId)
+    .select("title, description")
+
+    if(error){
+        return({success:false,error:error.message})
+    }
+    if(updated.length === 0){
+        return({success:false,error:"You don't have permission to edit this card."})
+    }
+
+    // AI search matches on the text, so refresh its data without making the user wait.
+    const {title,description} = updated[0]
+    after(async ()=>{
+        const embedding = await generateCordinates(title + ":" + (description ?? ""))
+        if(!embedding) return
+        const {error:embeddingError} = await supabase.from("issues").update({embedding}).eq("id",issueId)
+        if(embeddingError) console.error("Could not refresh AI search data:",embeddingError.message)
+    })
+
+    revalidatePath("/dashboard")
+    return({success:true})
 }
 
 export async function deleteIssue(issueId:string){
