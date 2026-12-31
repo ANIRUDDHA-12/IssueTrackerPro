@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/utils/supabase/server";
 import { logoutUser } from "@/app/actions/auth";
+import { AskAiButton, AskAiPanel } from "@/components/AskAi";
 import BoardTiles from "@/components/BoardTiles";
 import { byPosition, describeLoadError } from "@/lib/board";
 
@@ -42,9 +43,10 @@ export default async function BoardsPage({
   }));
 
   return (
-    <div className="min-h-dvh bg-[#E6EDEF] text-[#12262B]">
-      <header className="flex items-center justify-between gap-3 bg-[#0D3A44] px-6 py-2.5 text-white">
-        <p className="text-lg font-bold">IssueTracker Pro</p>
+    <div className="flex h-dvh flex-col bg-[#E6EDEF] text-[#12262B]">
+      <header className="flex items-center gap-2 bg-[#0D3A44] px-4 py-2.5 text-white md:px-6">
+        <p className="mr-auto text-lg font-bold">IssueTracker Pro</p>
+        <AskAiButton className="border border-white/50 px-3.5 hover:bg-white/15" />
         <form
           action={async () => {
             "use server";
@@ -54,16 +56,21 @@ export default async function BoardsPage({
           <button className="h-11 cursor-pointer rounded-lg px-3 font-semibold hover:bg-white/15">Log out</button>
         </form>
       </header>
-      <main className="mx-auto max-w-6xl px-6 py-12">
-        <h1 className="mb-6 text-[32px] font-bold leading-tight">Your boards</h1>
-        {error ? (
-          <p role="alert" className="rounded-lg bg-white p-4 text-[#A32A1C]">
-            The boards couldn&apos;t be loaded. {describeLoadError(error)}
-          </p>
-        ) : (
-          <BoardTiles boards={boards} />
-        )}
-      </main>
+      <div className="flex min-h-0 flex-1 md:gap-3">
+        <main className="min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-6xl px-4 py-8 md:px-6 md:py-12">
+            <h1 className="mb-6 text-[32px] font-bold leading-tight">Your boards</h1>
+            {error ? (
+              <p role="alert" className="rounded-lg bg-white p-4 text-[#A32A1C]">
+                The boards couldn&apos;t be loaded. {describeLoadError(error)}
+              </p>
+            ) : (
+              <BoardTiles boards={boards} />
+            )}
+          </div>
+        </main>
+        <AskAiPanel />
+      </div>
     </div>
   );
 }

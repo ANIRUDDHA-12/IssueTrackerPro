@@ -1,7 +1,7 @@
 "use client"; // This file is the Island!
 
 import { useState } from "react";
-import { projectManager } from "@/app/actions/ai"; 
+import { askAboutCards } from "@/app/actions/ai"; 
 
 export default function TestRAGButton() {
     const [isLoading, setIsLoading] = useState(false);
@@ -9,9 +9,8 @@ export default function TestRAGButton() {
     const handleTest = async () => {
         setIsLoading(true);
         // Call the Server Action
-        const res = await projectManager("Are there any bugs related to logging in?");
-        console.log("RAG ANSWER:", res.answer);
-        alert(res.answer);
+        const res = await askAboutCards("Are there any bugs related to logging in?");
+        alert(res.success ? res.answer : res.error);
         setIsLoading(false);
     };
 

@@ -70,7 +70,7 @@ export default function KanbanColumn({
   });
 
   return (
-    <section ref={setListRef} aria-label={name} className="flex h-full w-75 shrink-0 flex-col">
+    <section ref={setListRef} aria-label={name} className="flex h-full w-75 shrink-0 snap-start flex-col max-md:w-[80vw]">
       <div
         className={`flex min-h-0 flex-col rounded-xl p-2.5 transition-colors duration-150 ${
           isOver ? "bg-[#C6DAE0] ring-2 ring-[#F2B134]" : "bg-[#E6EDEF]"

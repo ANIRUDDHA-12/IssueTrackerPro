@@ -3,37 +3,56 @@
 import { createClient } from "../../utils/supabase/server"
 import { redirect } from "next/navigation"
 
-export async function loginUser(email:string,password:string){
+type AuthResult = { error?: string }
+
+function readForm(formData: FormData) {
+    return {
+        email: String(formData.get("email") ?? "").trim(),
+        password: String(formData.get("password") ?? ""),
+    }
+}
+
+function describeAuthError({ code, message }: { code?: string; message: string }) {
+    switch (code) {
+        case "invalid_credentials":
+            return "That email and password don't match. Check both and try again."
+        case "email_not_confirmed":
+            return "Your email isn't confirmed yet. Open the link we sent you, then log in."
+        case "user_already_exists":
+            return "There's already an account with this email. Log in instead."
+        case "over_request_rate_limit":
+        case "over_email_send_rate_limit":
+            return "Too many tries. Wait a few minutes, then try again."
+        default:
+            return message
+    }
+}
+
+export async function loginUser(formData: FormData): Promise<AuthResult> {
     const supabase = await createClient()
 
-    const {error}=await supabase.auth.signInWithPassword({email,password})
+    const { error } = await supabase.auth.signInWithPassword(readForm(formData))
+    if (error) return { error: describeAuthError(error) }
 
-    if(error){
-        return{success:false,error:error.message}
-    }
     redirect("/dashboard")
 }
 
-export async function signUpUser(email:string,password:string){
-
+/** Returns without an error when the new account must be confirmed by email first. */
+export async function signUpUser(formData: FormData): Promise<AuthResult> {
     const supabase = await createClient()
 
-    const {error}= await supabase.auth.signUp({email,password})
-
-    if(error){
-        return({succes:false,error:error.message})
-    }
+    const { data, error } = await supabase.auth.signUp(readForm(formData))
+    if (error) return { error: describeAuthError(error) }
+    if (!data.session) return {}
 
     redirect("/dashboard")
 }
 
-export async function logoutUser(){
+export async function logoutUser() {
     const supabase = await createClient()
 
-    const {error}= await supabase.auth.signOut()
+    const { error } = await supabase.auth.signOut()
+    if (error) return { error: error.message }
 
-    if(error){
-        return({sucess:false,error:error.message})
-    }
     redirect("/login")
 }

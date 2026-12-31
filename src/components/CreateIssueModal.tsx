@@ -5,7 +5,7 @@ import { createIssue, searchIssues, SearchResult } from "@/app/actions/issues";
 import toast from "react-hot-toast";
 
 
-export default function CreateIssueModal({listId}:{listId:string}){
+export default function CreateIssueModal({listId,buttonText,className=""}:{listId:string,buttonText:string,className?:string}){
     // State to control if modal is visible
     const [ isOpen,setIsOpen]= useState(false)
     const [isLoading,setIsLoading]=useState(false)
@@ -60,10 +60,10 @@ export default function CreateIssueModal({listId}:{listId:string}){
 
     setIsLoading(false)
     if(!result.success){
-        setError(result.error ?? "The issue couldn't be created. Try again.")
+        setError(result.error ?? "The card couldn't be added. Try again.")
         return
     }
-    toast.success("Issue created")
+    toast.success("Card added")
     closeModal()
     }
 
@@ -73,9 +73,9 @@ export default function CreateIssueModal({listId}:{listId:string}){
       <button
         type="button"
         onClick={() => setIsOpen(true)}
-        className="h-11 cursor-pointer rounded-lg bg-[#F2B134] px-4 font-semibold text-[#12262B] hover:bg-[#FFC44D]"
+        className={`h-11 cursor-pointer rounded-lg bg-[#F2B134] px-4 font-semibold text-[#12262B] hover:bg-[#FFC44D] ${className}`}
       >
-        + New Issue
+        {buttonText}
       </button>
 
       {/* 2. The Modal Overlay (Only renders if isOpen is true) */}
@@ -85,7 +85,7 @@ export default function CreateIssueModal({listId}:{listId:string}){
           {/* 3. The Modal Container */}
           <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-2xl border border-gray-200">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-xl font-bold text-slate-900">Create New Issue</h2>
+              <h2 className="text-xl font-bold text-slate-900">New card</h2>
               <button 
                 type="button"
                 aria-label="Close"
@@ -164,7 +164,7 @@ export default function CreateIssueModal({listId}:{listId:string}){
                   disabled={isLoading}
                   className="rounded-lg bg-[#17505C] px-4 py-2 text-sm font-medium text-white hover:bg-[#0D3A44] disabled:opacity-60 transition-all duration-200"
                 >
-                  {isLoading ? "Creating..." : "Create Issue"}
+                  {isLoading ? "Adding…" : "Add card"}
                 </button>
               </div>
             </form>

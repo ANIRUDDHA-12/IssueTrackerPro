@@ -261,6 +261,7 @@ export async function searchIssues(seearchQuery:string):Promise<SearchResult [] 
 
     try{
         const queryCoordinates = await generateCordinates(seearchQuery)
+        if(!queryCoordinates) return null
 
         const {data,error} = await supabase.rpc('match_issues',{
             query_embedding:queryCoordinates,

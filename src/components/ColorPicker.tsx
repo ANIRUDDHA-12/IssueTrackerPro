@@ -3,6 +3,10 @@
 import { BOARD_COLORS } from "@/lib/board";
 import { usePopup } from "./usePopup";
 
+// On phones these buttons are rows in the board menu.
+export const BOARD_BUTTON =
+  "h-11 cursor-pointer rounded-lg px-3.5 font-semibold max-md:w-full max-md:text-left max-md:hover:bg-[#E6EDEF] md:border md:border-white/50 md:hover:bg-white/15";
+
 export default function ColorPicker({
   selectedId,
   onSelect,
@@ -18,7 +22,7 @@ export default function ColorPicker({
         type="button"
         aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
-        className="h-11 cursor-pointer rounded-lg border border-white/50 px-3.5 font-semibold hover:bg-white/15"
+        className={BOARD_BUTTON}
       >
         Change colour
       </button>

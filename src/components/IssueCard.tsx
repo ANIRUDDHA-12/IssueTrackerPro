@@ -104,7 +104,7 @@ export function CardFace({ issue, profiles }: { issue: Issue; profiles: Profile[
             <span
               key={label.id}
               title={`${label.name} label`}
-              className="h-2 w-9 rounded-full"
+              className="relative h-2 w-9 rounded-full"
               style={{ backgroundColor: label.color }}
             >
               <span className="sr-only">{label.name} label</span>

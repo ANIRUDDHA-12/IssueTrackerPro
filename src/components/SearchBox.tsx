@@ -37,6 +37,7 @@ export default function SearchBox({
       <form onSubmit={handleSearch} className="flex gap-2">
         <input
           type="search"
+          id="card-search"
           aria-label="Search cards"
           value={query}
           onChange={(e) => {

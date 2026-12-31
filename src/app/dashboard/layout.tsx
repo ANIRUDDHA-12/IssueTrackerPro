@@ -1,13 +1,5 @@
-import { Schibsted_Grotesk } from "next/font/google";
-import Chatbot from "@/components/ChatBot";
-
-const boardFont = Schibsted_Grotesk({ subsets: ["latin"] });
+import { AskAiProvider } from "@/components/AskAi";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <div className={boardFont.className}>
-      {children}
-      <Chatbot />
-    </div>
-  );
+  return <AskAiProvider>{children}</AskAiProvider>;
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { startTransition, useEffect, useEffectEvent, useOptimistic, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   DndContext,
@@ -39,8 +40,10 @@ import {
 } from "@/lib/board";
 import { createClient } from "@/utils/supabase/client";
 import AddForm from "./AddForm";
+import { AskAiButton, AskAiPanel } from "./AskAi";
 import BoardHeader, { type QuickFilter } from "./BoardHeader";
 import CardDialog from "./CardDialog";
+import CreateIssueModal from "./CreateIssueModal";
 import { CardFace, useToday } from "./IssueCard";
 import KanbanColumn, { getDropIndex } from "./KanbanColumn";
 import ListMenu from "./ListMenu";
@@ -99,6 +102,7 @@ export default function KanbanBoard({
   // Where the dragged card would land. Null means it goes back to its old place.
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const [search, setSearch] = useState("");
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [filter, setFilter] = useState<QuickFilter>("all");
   const today = useToday();
   const openId = useSearchParams().get("selectedIssue");
@@ -344,7 +348,19 @@ export default function KanbanBoard({
     window.history.pushState(null, "", query ? `?${query}` : window.location.pathname);
   }
 
-  /** Search results can be on any board. */
+  /** The search button on phones. */
+  function toggleSearch() {
+    if (isSearchOpen) {
+      setSearch("");
+      setIsSearchOpen(false);
+      return;
+    }
+    // Phones only open the keyboard when the field gets focus during the tap itself.
+    flushSync(() => setIsSearchOpen(true));
+    document.getElementById("card-search")?.focus();
+  }
+
+  /** Search results and AI answers can point to any board. */
   function openSearchResult(id: string) {
     if (currentIssues.some((issue) => issue.id === id)) setOpenCard(id);
     else router.push(`/dashboard?selectedIssue=${id}`);
@@ -398,6 +414,7 @@ export default function KanbanBoard({
           onDelete={currentIssues.length === 0 && !loadError ? removeBoard : undefined}
           search={search}
           onSearchChange={setSearch}
+          isSearchOpen={isSearchOpen}
           filter={filter}
           onFilterChange={setFilter}
           cardCount={visibleIssues.length}
@@ -424,45 +441,53 @@ export default function KanbanBoard({
           onDragEnd={handleDragEnd}
           onDragCancel={stopDragging}
         >
-          <main className="flex min-h-0 flex-1 gap-3.5 overflow-x-auto px-5 pb-5">
-            {lists.map((list, i) => (
-              <KanbanColumn
-                key={list.id}
-                list={list}
-                menu={
-                  <ListMenu
-                    listName={list.name}
-                    isDoneList={list.status === "DONE"}
-                    isEmpty={!currentIssues.some((issue) => issue.list_id === list.id)}
-                    onMoveLeft={i > 0 ? () => moveList(list.id, i - 1) : undefined}
-                    onMoveRight={i < lists.length - 1 ? () => moveList(list.id, i + 1) : undefined}
-                    onToggleDone={() =>
-                      changeList(list.id, { status: list.status === "DONE" ? "OPEN" : "DONE" })
-                    }
-                    onDelete={() => removeList(list)}
-                  />
-                }
-                issues={getListCards(list.id)}
-                profiles={profiles}
-                draggingId={draggingId}
-                isFiltered={filter !== "all" || search.trim() !== ""}
-                onOpenCard={setOpenCard}
-                onAddCard={addCard}
-                onRename={(name) => changeList(list.id, { name })}
-              />
-            ))}
-            <div className="flex w-75 shrink-0 flex-col self-start rounded-xl has-[form]:bg-[#E6EDEF] has-[form]:p-2.5 has-[form]:pt-0.5">
-              <AddForm
-                openText={lists.length === 0 ? "+ Add a list" : "+ Add another list"}
-                openClassName="bg-white/15 px-4 text-white hover:bg-white/25"
-                inputLabel="List name"
-                placeholder="Name this list"
-                maxLength={NAME_MAX_LENGTH}
-                submitText="Add list"
-                onAdd={createList}
-              />
-            </div>
-          </main>
+          <div className="flex min-h-0 flex-1 md:gap-3">
+            {/* Snapping would fight the sideways scrolling that happens while dragging. */}
+            <main
+              className={`flex min-w-0 flex-1 gap-3 overflow-x-auto px-4 py-4 md:gap-3.5 md:px-5 md:pb-5 md:pt-0 ${
+                draggingId ? "" : "max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4"
+              }`}
+            >
+              {lists.map((list, i) => (
+                <KanbanColumn
+                  key={list.id}
+                  list={list}
+                  menu={
+                    <ListMenu
+                      listName={list.name}
+                      isDoneList={list.status === "DONE"}
+                      isEmpty={!currentIssues.some((issue) => issue.list_id === list.id)}
+                      onMoveLeft={i > 0 ? () => moveList(list.id, i - 1) : undefined}
+                      onMoveRight={i < lists.length - 1 ? () => moveList(list.id, i + 1) : undefined}
+                      onToggleDone={() =>
+                        changeList(list.id, { status: list.status === "DONE" ? "OPEN" : "DONE" })
+                      }
+                      onDelete={() => removeList(list)}
+                    />
+                  }
+                  issues={getListCards(list.id)}
+                  profiles={profiles}
+                  draggingId={draggingId}
+                  isFiltered={filter !== "all" || search.trim() !== ""}
+                  onOpenCard={setOpenCard}
+                  onAddCard={addCard}
+                  onRename={(name) => changeList(list.id, { name })}
+                />
+              ))}
+              <div className="flex w-75 shrink-0 snap-start flex-col self-start rounded-xl max-md:w-[80vw] has-[form]:bg-[#E6EDEF] has-[form]:p-2.5 has-[form]:pt-0.5">
+                <AddForm
+                  openText={lists.length === 0 ? "+ Add a list" : "+ Add another list"}
+                  openClassName="bg-white/15 px-4 text-white hover:bg-white/25"
+                  inputLabel="List name"
+                  placeholder="Name this list"
+                  maxLength={NAME_MAX_LENGTH}
+                  submitText="Add list"
+                  onAdd={createList}
+                />
+              </div>
+            </main>
+            <AskAiPanel onOpenCard={openSearchResult} />
+          </div>
           <DragOverlay dropAnimation={null}>
             {draggingIssue && (
               <div className="rotate-3 cursor-grabbing rounded-lg shadow-2xl motion-reduce:rotate-0">
@@ -471,6 +496,23 @@ export default function KanbanBoard({
             )}
           </DragOverlay>
         </DndContext>
+
+        <nav
+          aria-label="Board actions"
+          className="grid grid-cols-3 gap-2 px-3 py-2 text-white transition-colors duration-300 motion-reduce:transition-none md:hidden"
+          style={{ backgroundColor: getBoardColor(board.color).bar }}
+        >
+          <button
+            type="button"
+            aria-expanded={isSearchOpen}
+            onClick={toggleSearch}
+            className="h-11 cursor-pointer rounded-lg font-semibold hover:bg-white/15"
+          >
+            {isSearchOpen ? "End search" : "Search"}
+          </button>
+          {lists.length > 0 ? <CreateIssueModal listId={lists[0].id} buttonText="Add card" /> : <span />}
+          <AskAiButton className="hover:bg-white/15" />
+        </nav>
       </div>
 
       {openIssue && (
