@@ -2,11 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getNearIssues, type SearchResult } from "@/app/actions/issues";
-import { LISTS, type Issue, type Profile } from "@/lib/board";
+import { LISTS, type ChecklistItem, type Issue, type Profile } from "@/lib/board";
 import AssigneeDropdown from "./AssigneeDropdown";
+import Checklist from "./Checklist";
 import Comments from "./Comments";
 import DeleteIssueButton from "./DeleteIssueButton";
+import DueDateField from "./DueDateField";
 import { CardTags } from "./IssueCard";
+import LabelPicker from "./LabelPicker";
 import StatusDropdown from "./StatusDropdown";
 
 type TextChange = { title?: string; description?: string };
@@ -20,6 +23,8 @@ export default function CardDialog({
   onSaveText,
   onStatusChange,
   onAssigneeChange,
+  onDetailsChange,
+  onChecklistChange,
   onDelete,
 }: {
   issue: Issue;
@@ -28,6 +33,8 @@ export default function CardDialog({
   onSaveText: (change: TextChange) => Promise<boolean>;
   onStatusChange: (status: string) => void;
   onAssigneeChange: (assigneeId: string | null) => void;
+  onDetailsChange: (change: Partial<Pick<Issue, "due_date" | "label_colors">>) => void;
+  onChecklistChange: (update: (items: ChecklistItem[]) => ChecklistItem[]) => void;
   onDelete: () => Promise<void>;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -187,12 +194,15 @@ export default function CardDialog({
                 </form>
               )}
             </section>
+            <Checklist issueId={issue.id} items={issue.checklist_items} onItemsChange={onChecklistChange} />
             <Comments issueId={issue.id} comments={issue.comments} profiles={profiles} />
           </div>
 
           <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-4">
             <StatusDropdown value={issue.status} onChange={onStatusChange} />
             <AssigneeDropdown value={issue.assigned_to} profiles={profiles} onChange={onAssigneeChange} />
+            <DueDateField value={issue.due_date} onChange={(due_date) => onDetailsChange({ due_date })} />
+            <LabelPicker value={issue.label_colors} onChange={(label_colors) => onDetailsChange({ label_colors })} />
             <SimilarCards issue={issue} />
             <DeleteIssueButton onDelete={onDelete} />
           </div>

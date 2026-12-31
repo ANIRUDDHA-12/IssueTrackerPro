@@ -6,12 +6,13 @@ import ColorPicker from "./ColorPicker";
 import CreateIssueModal from "./CreateIssueModal";
 import SearchBox from "./SearchBox";
 
-export type QuickFilter = "all" | "mine" | "bugs";
+export type QuickFilter = "all" | "mine" | "bugs" | "due";
 
 const FILTERS: { id: QuickFilter; name: string }[] = [
   { id: "all", name: "All" },
   { id: "mine", name: "My cards" },
   { id: "bugs", name: "Bugs" },
+  { id: "due", name: "Due soon" },
 ];
 
 export default function BoardHeader({

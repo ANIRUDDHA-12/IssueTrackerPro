@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache"
 import { after } from "next/server"
 import { resend } from "@/utils/resend"
 import { autoTagIssue, generateCordinates } from "@/lib/ai"
-import { isListId } from "@/lib/board"
+import { LABEL_COLORS, isDueDate, isListId } from "@/lib/board"
 
 export type CreateIssueResult = {success:boolean,error?:string}
 
@@ -50,7 +50,9 @@ export async function createIssue(formData:FormData):Promise<CreateIssueResult>{
     return{success:true}
 }
 
-export async function updateIssue(issueId:string,change:{status?:string,position?:number}){
+type IssueChange = {status?:string,position?:number,due_date?:string|null,label_colors?:string[]}
+
+export async function updateIssue(issueId:string,change:IssueChange){
     const supabase = await createClient()
 
     const{data,error:authError} = await supabase.auth.getUser()
@@ -58,7 +60,7 @@ export async function updateIssue(issueId:string,change:{status?:string,position
         return ({success:false,error:"Please log in again."})
     }
 
-    const fields:{status?:string,position?:number} = {}
+    const fields:IssueChange = {}
     if(change.status !== undefined){
         if(!isListId(change.status)) return({success:false,error:"That list doesn't exist."})
         fields.status = change.status
@@ -66,6 +68,15 @@ export async function updateIssue(issueId:string,change:{status?:string,position
     if(change.position !== undefined){
         if(!Number.isFinite(change.position)) return({success:false,error:"That position isn't valid."})
         fields.position = change.position
+    }
+    if(change.due_date !== undefined){
+        if(change.due_date !== null && !isDueDate(change.due_date)) return({success:false,error:"That date isn't valid."})
+        fields.due_date = change.due_date
+    }
+    if(change.label_colors !== undefined){
+        const wanted = change.label_colors
+        if(!Array.isArray(wanted)) return({success:false,error:"Those labels aren't valid."})
+        fields.label_colors = LABEL_COLORS.map((label)=>label.id).filter((id)=>wanted.includes(id))
     }
 
     const {data:updated,error}= await supabase
@@ -79,7 +90,7 @@ export async function updateIssue(issueId:string,change:{status?:string,position
     }
     // Access rules block a change silently: no error, but no row comes back.
     if(updated.length === 0){
-        return({success:false,error:"You don't have permission to move this card."})
+        return({success:false,error:"You don't have permission to change this card."})
     }
 
     if(fields.status === "DONE"){

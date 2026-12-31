@@ -19,16 +19,16 @@ export default async function DashboardPage() {
     supabase
       .from("issues")
       .select(
-        "id, title, description, status, priority, type, assigned_to, position, comments (id, content, created_at, profiles (email))"
+        "id, title, description, status, priority, type, assigned_to, position, due_date, label_colors, checklist_items (id, text, is_done, created_at), comments (id, content, created_at, profiles (email))"
       )
       .order("position"),
     supabase.from("profiles").select("id, email"),
   ]);
 
-  // Postgres code 42703: a column is missing.
+  // 42703: a column is missing. PGRST200: a linked table is missing.
   const loadError =
-    issuesResult.error?.code === "42703"
-      ? "The database needs an update first: run database/001-card-position.sql in the Supabase SQL Editor, then reload."
+    issuesResult.error?.code === "42703" || issuesResult.error?.code === "PGRST200"
+      ? "The database needs an update first. In the Supabase SQL Editor, run the files from the database folder that you haven't run yet, in order. The newest is 002-dates-labels-checklists.sql. Then reload."
       : (issuesResult.error?.message ?? null);
 
   return (

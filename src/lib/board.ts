@@ -7,6 +7,13 @@ export type IssueComment = {
   profiles: { email: string } | null;
 };
 
+export type ChecklistItem = {
+  id: string;
+  text: string;
+  is_done: boolean;
+  created_at: string;
+};
+
 export type Issue = {
   id: string;
   title: string;
@@ -17,6 +24,10 @@ export type Issue = {
   assigned_to: string | null;
   // Lower numbers sit higher in the list.
   position: number;
+  // A plain day such as "2027-01-14", without a time or time zone.
+  due_date: string | null;
+  label_colors: string[];
+  checklist_items: ChecklistItem[];
   comments: IssueComment[];
 };
 
@@ -59,6 +70,44 @@ export function getPositionsForMove(id: string, cards: Issue[], index: number) {
     moves.unshift({ id: cards[i].id, position });
   }
   return moves;
+}
+
+// The database accepts the same ids, see database/002-dates-labels-checklists.sql.
+export const LABEL_COLORS = [
+  { id: "red", name: "Red", color: "#C4372B" },
+  { id: "orange", name: "Orange", color: "#C25A00" },
+  { id: "yellow", name: "Yellow", color: "#E8B800" },
+  { id: "green", name: "Green", color: "#2E7D43" },
+  { id: "teal", name: "Teal", color: "#0B7F86" },
+  { id: "blue", name: "Blue", color: "#2A66C8" },
+  { id: "purple", name: "Purple", color: "#7748B8" },
+  { id: "pink", name: "Pink", color: "#BF3A7C" },
+];
+
+export function isDueDate(value: string) {
+  if (!/^[2-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  // Catches days that don't exist, such as 31 February.
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
+}
+
+export function formatDueDate(dueDate: string, today: string | null) {
+  const isThisYear = !today || dueDate.slice(0, 4) === today.slice(0, 4);
+  return new Date(`${dueDate}T00:00:00Z`).toLocaleDateString("en-GB", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: isThisYear ? undefined : "numeric",
+  });
+}
+
+/** Finished cards are never late. `today` is null until the browser has told us the date. */
+export function getDueState(issue: Issue, today: string | null) {
+  if (!issue.due_date || !today || issue.status === "DONE") return null;
+  if (issue.due_date < today) return "overdue";
+  if (issue.due_date === today) return "today";
+  const daysLeft = (Date.parse(issue.due_date) - Date.parse(today)) / 86_400_000;
+  return daysLeft <= 7 ? "soon" : null;
 }
 
 // Every pair keeps white text readable, so any choice is safe.

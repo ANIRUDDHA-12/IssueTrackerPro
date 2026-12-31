@@ -26,6 +26,7 @@ import {
   LISTS,
   byPosition,
   getBoardColor,
+  getDueState,
   getPositionsForMove,
   saveBoardColor,
   type Issue,
@@ -34,10 +35,12 @@ import {
 import { createClient } from "@/utils/supabase/client";
 import BoardHeader, { type QuickFilter } from "./BoardHeader";
 import CardDialog from "./CardDialog";
-import { CardFace } from "./IssueCard";
+import { CardFace, useToday } from "./IssueCard";
 import KanbanColumn, { getDropIndex } from "./KanbanColumn";
 
-type Change = Partial<Pick<Issue, "status" | "assigned_to" | "position">>;
+type Change = Partial<
+  Pick<Issue, "status" | "assigned_to" | "position" | "due_date" | "label_colors">
+>;
 type PendingChange = { token: number; change: Change };
 type DropTarget = { listId: string; index: number };
 type ActionResult = { success: boolean; error?: string };
@@ -82,6 +85,7 @@ export default function KanbanBoard({
   const [colorId, setColorId] = useState(initialColorId);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<QuickFilter>("all");
+  const today = useToday();
   const openId = useSearchParams().get("selectedIssue");
 
   // Take fresh data whenever the server sends a new page.
@@ -102,7 +106,7 @@ export default function KanbanBoard({
           return;
         }
         const row = payload.new;
-        const fields: Omit<Issue, "comments"> = {
+        const fields: Omit<Issue, "comments" | "checklist_items"> = {
           id: row.id,
           title: row.title,
           description: row.description,
@@ -111,6 +115,8 @@ export default function KanbanBoard({
           type: row.type,
           assigned_to: row.assigned_to,
           position: row.position,
+          due_date: row.due_date,
+          label_colors: row.label_colors,
         };
         // Long text that didn't change is left out of the message, so keep what we have.
         const changed = Object.fromEntries(
@@ -119,7 +125,7 @@ export default function KanbanBoard({
         setIssues((all) =>
           all.some((issue) => issue.id === row.id)
             ? all.map((issue) => (issue.id === row.id ? { ...issue, ...changed } : issue))
-            : [{ ...fields, comments: [] }, ...all]
+            : [{ ...fields, comments: [], checklist_items: [] }, ...all]
         );
       });
 
@@ -148,7 +154,8 @@ export default function KanbanBoard({
       matchesSearch(issue, search) &&
       (filter === "all" ||
         (filter === "mine" && issue.assigned_to === userId) ||
-        (filter === "bugs" && issue.type === "BUG"))
+        (filter === "bugs" && issue.type === "BUG") ||
+        (filter === "due" && getDueState(issue, today) !== null))
   );
   const openIssue = currentIssues.find((issue) => issue.id === openId);
   const draggingIssue = currentIssues.find((issue) => issue.id === draggingId);
@@ -353,6 +360,18 @@ export default function KanbanBoard({
           onAssigneeChange={(assigneeId) =>
             saveChange(openIssue.id, { assigned_to: assigneeId }, () =>
               updateIssueAssignee(openIssue.id, assigneeId)
+            )
+          }
+          onDetailsChange={(change) =>
+            saveChange(openIssue.id, change, () => updateIssue(openIssue.id, change))
+          }
+          onChecklistChange={(update) =>
+            setIssues((all) =>
+              all.map((issue) =>
+                issue.id === openIssue.id
+                  ? { ...issue, checklist_items: update(issue.checklist_items) }
+                  : issue
+              )
             )
           }
           onDelete={() => removeIssue(openIssue.id)}
